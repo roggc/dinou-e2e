@@ -25102,4 +25102,114 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       expect(pageErrors).toEqual([]);
     });
   });
+
+  test.describe("🔒 Series Z — Phase 2 — Stage 1 (Check #Z6): Environment Variable & Secret Isolation", () => {
+    test("1. Direct, destructured, bracket, aliased & shared-helper env isolation with zero bundle/SSR leakage, zero #418 & Anti-Bot .env shield (/t-z-env)", async ({
+      page,
+      request,
+    }) => {
+      const pageErrors: string[] = [];
+      const consoleErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+
+      const expectedPublicTitle = isDev ? "DinouPublicDev" : "DinouPublicProd";
+      const forbiddenSecrets = [
+        "dinou_e2e_server_private_token_940",
+        "dinou_public_dir_dotenv_must_never_be_copied_or_served_940",
+        "example_placeholder_never_emitted_value",
+      ];
+
+      // 1. Raw SSR HTML check (Pass A + Pass B parity)
+      const ssrRes = await safeApiGet(request, "/t-z-env");
+      expect(ssrRes.status()).toBe(200);
+      const ssrHtml = await ssrRes.text();
+      expect(ssrHtml).toContain('data-server-secret-present="true"');
+      expect(ssrHtml).toContain('data-direct-secret="undefined"');
+      expect(ssrHtml).toContain('data-destructured-secret="undefined"');
+      expect(ssrHtml).toContain('data-bracket-secret="undefined"');
+      expect(ssrHtml).toContain('data-aliased-secret="undefined"');
+      expect(ssrHtml).toContain(`data-direct-public="${expectedPublicTitle}"`);
+      expect(ssrHtml).toContain(`data-destructured-public="${expectedPublicTitle}"`);
+      expect(ssrHtml).toContain(`data-bracket-public="${expectedPublicTitle}"`);
+      expect(ssrHtml).toContain(`data-aliased-public="${expectedPublicTitle}"`);
+      expect(ssrHtml).toContain(`data-shared-badge="z6-pub:${expectedPublicTitle}"`);
+      for (const secret of forbiddenSecrets) {
+        expect(ssrHtml).not.toContain(secret);
+      }
+
+      // 2. Real browser hydration + zero #418 + zero leakage in ALL loaded client JS bundles
+      const loadedScriptUrls = new Set<string>();
+      page.on("response", (res) => {
+        const u = res.url();
+        if (res.status() === 200 && /\.(?:m?js)(?:\?|$)/i.test(u)) {
+          loadedScriptUrls.add(u);
+        }
+      });
+
+      await page.goto("/t-z-env");
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        state: "attached",
+        timeout: 15000,
+      });
+
+      const probe = page.getByTestId("z6-e2e-client-probe");
+      await expect(probe).toHaveAttribute("data-direct-secret", "undefined");
+      await expect(probe).toHaveAttribute("data-destructured-secret", "undefined");
+      await expect(probe).toHaveAttribute("data-bracket-secret", "undefined");
+      await expect(probe).toHaveAttribute("data-aliased-secret", "undefined");
+      await expect(probe).toHaveAttribute("data-direct-public", expectedPublicTitle);
+      await expect(probe).toHaveAttribute("data-destructured-public", expectedPublicTitle);
+      await expect(probe).toHaveAttribute("data-bracket-public", expectedPublicTitle);
+      await expect(probe).toHaveAttribute("data-aliased-public", expectedPublicTitle);
+      await expect(probe).toHaveAttribute(
+        "data-shared-badge",
+        `z6-pub:${expectedPublicTitle}`
+      );
+
+      expect(loadedScriptUrls.size).toBeGreaterThan(0);
+      for (const scriptUrl of loadedScriptUrls) {
+        const scriptRes = await safeApiGet(request, scriptUrl);
+        if (scriptRes.status() === 200) {
+          const jsBody = await scriptRes.text();
+          for (const secret of forbiddenSecrets) {
+            expect(jsBody).not.toContain(secret);
+          }
+        }
+      }
+
+      // 3. Anti-Bot .env probe shield (encoded, nested, backslash, uppercase) + legitimate /docs/env routes
+      const botProbes = [
+        "/%2eenv",
+        "/%252eenv",
+        "/.%65nv",
+        "/api/.env.local",
+        "/backup.env",
+        "/sub%5c.env",
+        "/.ENV.PRODUCTION",
+        "/.env%00.png",
+      ];
+      for (const probePath of botProbes) {
+        const res = await safeApiGet(request, probePath);
+        expect([400, 403, 404]).toContain(res.status());
+        const body = await res.text();
+        for (const secret of forbiddenSecrets) {
+          expect(body).not.toContain(secret);
+        }
+      }
+
+      for (const legitPath of ["/t-z-env/docs/env", "/t-z-env/docs/env-vars"]) {
+        const res = await safeApiGet(request, legitPath);
+        expect(res.status()).toBe(200);
+      }
+
+      const hydrationErrors = consoleErrors.filter((e) =>
+        /hydrat|418|419|422|423|425|TypeError|ReferenceError/i.test(e)
+      );
+      expect(hydrationErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  });
 });
