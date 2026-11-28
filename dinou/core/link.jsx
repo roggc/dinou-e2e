@@ -15,6 +15,7 @@ export function Link({
   children,
   prefetch = true,
   fresh = false,
+  scroll = true,
   onClick,
   ...props
 }) {
@@ -62,7 +63,7 @@ export function Link({
 
     e.preventDefault();
     if (targetHref) {
-      push(resolvedHref || targetHref, { fresh });
+      push(resolvedHref || targetHref, { fresh, scroll });
     }
   };
 

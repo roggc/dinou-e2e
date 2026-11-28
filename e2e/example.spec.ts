@@ -25212,4 +25212,299 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       expect(pageErrors).toEqual([]);
     });
   });
+
+  test.describe("🧭 Series Z — Phase 2 — Stage 2 (Check #Z7): Advanced Client Router UX", () => {
+    test("1. Rapid soft-navigation race cancellation (Last-Click-Wins): slow x-rsc-redirect aborted via AbortController & never hijacks fast target", async ({
+      page,
+    }) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      const abortedSlowRequests: string[] = [];
+      page.on("requestfailed", (req) => {
+        if (req.url().includes("/____rsc_page____/t-z-router-ux/slow-redirect")) {
+          abortedSlowRequests.push(req.url());
+        }
+      });
+
+      await page.goto("/t-z-router-ux/tall-a", { waitUntil: "networkidle" });
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible();
+      await expect(page.locator("#z7-layout-header")).not.toHaveAttribute(
+        "data-mount-id",
+        "init",
+        { timeout: 10000 }
+      );
+      const mountId = await page.locator("#z7-layout-header").getAttribute("data-mount-id");
+      expect(mountId).toBeTruthy();
+
+      // Click slow redirect route (1.2s server delay before res.redirect), then quickly click fast target!
+      await page.click("#z7-nav-slow-redirect");
+      await page.waitForTimeout(120);
+      await page.click("#z7-nav-fast-target");
+
+      await expect(page.locator("#z7-fast-target")).toBeVisible({ timeout: 10000 });
+      await expect(page).toHaveURL(/\/t-z-router-ux\/fast-target$/);
+
+      // Wait well past the 1200ms slow-redirect server delay: URL & DOM MUST remain on fast-target!
+      await page.waitForTimeout(1500);
+      await expect(page).toHaveURL(/\/t-z-router-ux\/fast-target$/);
+      await expect(page.locator("#z7-fast-target")).toBeVisible();
+      expect(
+        abortedSlowRequests.length,
+        "Superseded slow-redirect RSC fetch must be aborted via AbortController"
+      ).toBeGreaterThanOrEqual(1);
+      expect(await page.locator("#z7-layout-header").getAttribute("data-mount-id")).toBe(
+        mountId
+      );
+
+      // Revisiting slow-redirect afterwards must still work cleanly (proving cancellation did not poison pageCache!)
+      await page.click("#z7-nav-slow-redirect");
+      await expect(page.locator("#z7-redirect-target")).toBeVisible({ timeout: 10000 });
+      await expect(page).toHaveURL(/\/t-z-router-ux\/redirect-target$/);
+      expect(await page.locator("#z7-layout-header").getAttribute("data-mount-id")).toBe(
+        mountId
+      );
+      expect(pageErrors).toEqual([]);
+    });
+
+    test("2. History-accurate Back/Forward scroll restoration (including duplicate routes), bounded scrollCache & { scroll: false } opt-out", async ({
+      page,
+    }) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      await page.goto("/t-z-router-ux/tall-a", { waitUntil: "networkidle" });
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible();
+
+      // Scroll tall-a to Y=1200 and verify { scroll: false } on <Link>, router.push, and router.replace
+      await page.evaluate(() => window.scrollTo(0, 1200));
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(1100);
+
+      await page.click("#z7-tab-link-noscroll");
+      await expect(page.locator("#z7-active-tab")).toHaveText("2", { timeout: 10000 });
+      await page.waitForTimeout(150);
+      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeGreaterThanOrEqual(
+        1100
+      );
+
+      await page.click("#z7-tab-push-noscroll");
+      await expect(page.locator("#z7-active-tab")).toHaveText("3", { timeout: 10000 });
+      await page.waitForTimeout(150);
+      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeGreaterThanOrEqual(
+        1100
+      );
+
+      await page.click("#z7-tab-replace-noscroll");
+      await expect(page.locator("#z7-active-tab")).toHaveText("4", { timeout: 10000 });
+      await page.waitForTimeout(150);
+      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeGreaterThanOrEqual(
+        1100
+      );
+
+      // Default scroll=true link MUST reset scroll to top (Y≈0)
+      await page.click("#z7-tab-link-scroll-default");
+      await expect(page.locator("#z7-active-tab")).toHaveText("5", { timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeLessThanOrEqual(50);
+
+      // History stack with Back + Forward + duplicate route:
+      // Entry 1: /tall-a?tab=5 @ Y=1200
+      // Entry 2: /tall-b       @ Y=650
+      // Entry 3: /tall-a       @ Y=300
+      await page.evaluate(() => window.scrollTo(0, 1200));
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(1100);
+
+      await page.click("#z7-nav-tall-b");
+      await expect(page.locator("#z7-tall-b-page")).toBeVisible({ timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeLessThanOrEqual(50);
+
+      await page.evaluate(() => window.scrollTo(0, 650));
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(580);
+
+      await page.click("#z7-nav-tall-a");
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible({ timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeLessThanOrEqual(50);
+
+      await page.evaluate(() => window.scrollTo(0, 300));
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(240);
+
+      // Back -> tall-b @ Y≈650
+      await page.goBack();
+      await expect(page.locator("#z7-tall-b-page")).toBeVisible({ timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(520);
+      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeLessThanOrEqual(780);
+
+      // Back -> tall-a?tab=5 @ Y≈1200
+      await page.goBack();
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible({ timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(1050);
+
+      // Forward -> tall-b @ Y≈650
+      await page.goForward();
+      await expect(page.locator("#z7-tall-b-page")).toBeVisible({ timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(520);
+      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeLessThanOrEqual(780);
+
+      // Forward -> tall-a (Entry 3) @ Y≈300
+      await page.goForward();
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible({ timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThanOrEqual(200);
+      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeLessThanOrEqual(420);
+
+      const scrollCacheSize = await page.evaluate(
+        () => (window as any).__DINOU_SCROLL_CACHE__?.size ?? 0
+      );
+      expect(scrollCacheSize).toBeGreaterThan(0);
+      expect(scrollCacheSize).toBeLessThanOrEqual(100);
+      expect(pageErrors).toEqual([]);
+    });
+
+    test("3. Async <Suspense> #hash scrolling (>1s stream) & same-page #hash jump with zero RSC refetch", async ({
+      page,
+    }) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      await page.goto("/t-z-router-ux/tall-a", { waitUntil: "networkidle" });
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible();
+
+      // Navigate to /t-z-router-ux/tall-b#anchor-bottom where #anchor-bottom streams after 1250ms
+      await page.click("#z7-nav-tall-b-hash");
+      await expect(page.locator("#anchor-bottom")).toBeVisible({ timeout: 10000 });
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThan(1500);
+
+      // Same-page hash click must scroll to #anchor-mid WITHOUT refetching /____rsc_page____
+      let rscRefetchCount = 0;
+      const onReq = (req: any) => {
+        if (req.url().includes("/____rsc_page____/t-z-router-ux/tall-b")) {
+          rscRefetchCount++;
+        }
+      };
+      page.on("request", onReq);
+
+      const yBeforeHash = await page.evaluate(() => Math.round(window.scrollY));
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.click("#z7-same-page-hash-mid");
+      await expect
+        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
+        .toBeGreaterThan(900);
+      const yAfterMid = await page.evaluate(() => Math.round(window.scrollY));
+      expect(yAfterMid).toBeLessThan(yBeforeHash);
+      expect(rscRefetchCount).toBe(0);
+
+      page.off("request", onReq);
+      expect(pageErrors).toEqual([]);
+    });
+
+    test("4. Mid-SPA offline (network abort) & HTTP 503 outage recovery without hanging useNavigationLoading() or full reload", async ({
+      page,
+    }) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      await page.goto("/t-z-router-ux/tall-a", { waitUntil: "networkidle" });
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible();
+      await expect(page.locator("#z7-layout-header")).not.toHaveAttribute(
+        "data-mount-id",
+        "init",
+        { timeout: 10000 }
+      );
+      const mountId = await page.locator("#z7-layout-header").getAttribute("data-mount-id");
+      expect(mountId).toBeTruthy();
+
+      // A. Simulate offline / TCP failure on soft navigation to /t-z-router-ux/flaky
+      let failOfflineOnce = true;
+      await page.route("**/____rsc_page____/t-z-router-ux/flaky*", async (route) => {
+        if (failOfflineOnce) {
+          failOfflineOnce = false;
+          await route.abort("failed");
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.click("#z7-nav-flaky");
+      await expect(page.locator('[data-dinou-nav-error="true"]')).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator("#z7-nav-loading")).toHaveAttribute("data-pending", "false", {
+        timeout: 5000,
+      });
+      expect(await page.locator("#z7-layout-header").getAttribute("data-mount-id")).toBe(
+        mountId
+      );
+
+      // Retry after connectivity returns -> clean SPA recovery with zero full reload!
+      await page.click('[data-dinou-nav-retry="true"]');
+      await expect(page.locator("#z7-flaky-ok")).toBeVisible({ timeout: 10000 });
+      await expect(page.locator("#z7-nav-loading")).toHaveAttribute("data-pending", "false");
+      expect(await page.locator("#z7-layout-header").getAttribute("data-mount-id")).toBe(
+        mountId
+      );
+
+      // B. Simulate non-RSC HTTP 503 Service Unavailable gateway outage
+      await page.unroute("**/____rsc_page____/t-z-router-ux/flaky*");
+      await page.click("#z7-nav-tall-a");
+      await expect(page.locator("#z7-tall-a-page")).toBeVisible({ timeout: 10000 });
+
+      let fail503Once = true;
+      await page.route("**/____rsc_page____/t-z-router-ux/flaky*", async (route) => {
+        if (fail503Once) {
+          fail503Once = false;
+          await route.fulfill({
+            status: 503,
+            contentType: "text/plain; charset=utf-8",
+            body: "503 Service Unavailable",
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.evaluate(() =>
+        (window as any).__Z7_ROUTER__.push("/t-z-router-ux/flaky?outage=503")
+      );
+      await expect(page.locator('[data-dinou-nav-error="true"]')).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.locator("#z7-nav-loading")).toHaveAttribute("data-pending", "false", {
+        timeout: 5000,
+      });
+      expect(await page.locator("#z7-layout-header").getAttribute("data-mount-id")).toBe(
+        mountId
+      );
+
+      // Recover via clicking the Retry button (or re-clicking the link)
+      await page.click('[data-dinou-nav-retry="true"]');
+      await expect(page.locator("#z7-flaky-ok")).toBeVisible({ timeout: 10000 });
+      expect(await page.locator("#z7-layout-header").getAttribute("data-mount-id")).toBe(
+        mountId
+      );
+      await page.unroute("**/____rsc_page____/t-z-router-ux/flaky*");
+      expect(pageErrors).toEqual([]);
+    });
+  });
 });

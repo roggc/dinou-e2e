@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [10.0.8] - Unreleased
 
+### Added / Hardened
+
+#### Advanced Client Router UX — Navigation Cancellation, History-Accurate Scroll, `{ scroll: false }`, Async `#hash` & Offline/5xx Recovery (`Stage 2 / Check #Z7`)
+- **Added monotonic `activeNavSeq` + per-navigation `AbortController` race cancellation (`dinou/core/client.jsx`, `dinou/core/client-webpack.jsx`)**:
+  - Wired `beginClientNavigation()` into `navigate()`, `onPopState()`, and `refresh()` and plumbed the active navigation `AbortSignal` through `abortAwareFetch()` into `getPagePayload()` and `getLayoutPayload()`.
+  - When a faster click supersedes an in-flight slow route (including slow `x-rsc-redirect` responses), the superseded HTTP request is aborted cleanly over the wire, its unread response body is cancelled, its pending `pageCache`/`layoutCache` entry is evicted (preventing dead-promise cache poisoning on revisit), and stale `x-rsc-redirect` headers are ignored (`!isSuperseded()`).
+- **Added `{ scroll: false }` opt-out & history-entry-accurate bounded scroll restoration (`dinou/core/link.jsx`, `dinou/core/client.jsx`, `dinou/core/client-webpack.jsx`, `dinou/index.d.ts`)**:
+  - Added `scroll = true` prop to `<Link>` (forwarding `{ fresh, scroll }` to `router.push()` without leaking `scroll` to `<a>`) and `scroll?: boolean` to `NavigationOptions`, `LinkProps`, and `ScopedLinkProps` in `dinou/index.d.ts`.
+  - Keyed bounded `scrollCache` (`MAX_CLIENT_SCROLL_CACHE_ENTRIES = 100`) per history entry via `window.history.state.__dinouScrollKey` (persisting scroll on passive `scroll`, forward navigation, and outgoing `popstate`), preserving distinct scroll positions across `Back`, `Forward`, and duplicate visits to the same URL in one history stack, while honoring `{ scroll: false }` without jumping to top.
+- **Replaced 1s `#hash` polling cap with `MutationObserver`-backed `scheduleHashScroll()` (`dinou/core/client.jsx`, `dinou/core/client-webpack.jsx`)**:
+  - Observes `document.body` mutations for up to `10s` (disconnecting immediately on target match, next navigation, or manual user `wheel`/`touchstart`) so `#anchor` elements streamed inside slow `<Suspense>` boundaries (`>1s`) scroll into view immediately upon commit while same-page `#hash` links still skip RSC refetches.
+- **Fixed mid-SPA offline & proxy `5xx` outage hangs with clean recoverable error UI (`dinou/core/client.jsx`, `dinou/core/client-webpack.jsx`, `dinou/core/slot.js`)**:
+  - Distinguished genuine mid-SPA network aborts and non-RSC `5xx` gateway errors (`502`/`503`/`504`) from document-unload / superseded navigation aborts: failed entries are evicted from `pageCache`/`layoutCache` and surfaced as recoverable `isDinouNavError` errors (preventing `useNavigationLoading()` from hanging forever and avoiding recursive `POST /____rsc_payload_error____` loops while offline).
+  - Rendered a clean recoverable fallback (`[data-dinou-nav-error="true"]` + `[data-dinou-nav-retry="true"]`) inside `SlotErrorBoundary` (keeping shared layouts mounted) and `ErrorBoundary`, with full recovery via Retry or re-clicking the route link once connectivity returns.
+
 ### Fixed / Hardened
 
 #### Environment Variable & Secret Isolation Across All 3 Bundlers (`Stage 1 / Check #Z6`)

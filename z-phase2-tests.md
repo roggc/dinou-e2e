@@ -26,7 +26,7 @@ All 5 checks below are designed to be implemented and verified **incrementally (
 ## Master Checklist (Series Z — Phase 2)
 
 - [x] **Stage 1 — Check `#Z6`:** Environment Variable & Secret Isolation Across All 3 Bundlers (`DINOU_PUBLIC_*`, Indirect Access, Shared Modules, `.env*` Reload & Anti-Bot Shield)
-- [ ] **Stage 2 — Check `#Z7`:** Advanced Client Router UX (Rapid Navigation Race Cancellation, Bounded Scroll Restoration, `{ scroll: false }`, Async Hash Anchors & Offline/5xx Recovery)
+- [x] **Stage 2 — Check `#Z7`:** Advanced Client Router UX (Rapid Navigation Race Cancellation, Bounded Scroll Restoration, `{ scroll: false }`, Async Hash Anchors & Offline/5xx Recovery)
 - [ ] **Stage 3 — Check `#Z8`:** Remote Storage Outage, Timeout & Fault-Tolerance Resilience (Redis, Deno KV, Cloudflare KV & FS I/O Degradation Without Hangs or Index Poisoning)
 - [ ] **Stage 4 — Check `#Z9`:** Production Operations & CLI Lifecycle (Graceful `SIGINT`/`SIGTERM` Connection Draining, HTTP `gzip`/`brotli` Streaming Parity, `eject` ↔ `uneject` Round-Trip & `export-static` Matrix)
 - [ ] **Stage 5 — Check `#Z10`:** React Compiler Deep Interoperability Across Esbuild, Rollup & Webpack (Verified Memoization, React 19 Hooks, Server Actions, `<DinouCacheSlot>` & Opt-Out Semantics)

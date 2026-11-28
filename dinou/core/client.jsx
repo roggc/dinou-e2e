@@ -140,6 +140,108 @@ const scrollToCurrentHash = (rawHash = typeof window !== "undefined" ? window.lo
   return false;
 };
 
+let activeNavSeq = 0;
+let activeNavController = null;
+let scrollHistorySeq = 0;
+let cancelActiveHashScroll = null;
+
+const getOrInitHistoryScrollKey = () => {
+  if (typeof window === "undefined") return "h0";
+  const st = window.history && window.history.state;
+  if (st && typeof st === "object" && typeof st.__dinouScrollKey === "string") {
+    return st.__dinouScrollKey;
+  }
+  return "h0";
+};
+
+const beginClientNavigation = () => {
+  activeNavSeq += 1;
+  if (cancelActiveHashScroll) {
+    cancelActiveHashScroll();
+    cancelActiveHashScroll = null;
+  }
+  if (activeNavController) {
+    const prev = activeNavController;
+    activeNavController = null;
+    try {
+      prev.abort();
+    } catch {}
+  }
+  activeNavController =
+    typeof AbortController !== "undefined" ? new AbortController() : null;
+  return { navSeq: activeNavSeq, controller: activeNavController };
+};
+
+const scheduleHashScroll = (rawHash, timeoutMs = 10000) => {
+  if (cancelActiveHashScroll) {
+    cancelActiveHashScroll();
+    cancelActiveHashScroll = null;
+  }
+  const hash = rawHash || (typeof window !== "undefined" ? window.location.hash : "");
+  if (!hash || typeof document === "undefined") return () => {};
+  if (scrollToCurrentHash(hash)) return () => {};
+
+  let done = false;
+  let observer = null;
+  let timer = null;
+  let poll = null;
+
+  const cleanup = () => {
+    if (done) return;
+    done = true;
+    if (observer) {
+      try {
+        observer.disconnect();
+      } catch {}
+      observer = null;
+    }
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (poll) {
+      clearInterval(poll);
+      poll = null;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("wheel", cleanup);
+      window.removeEventListener("touchstart", cleanup);
+    }
+    if (cancelActiveHashScroll === cleanup) {
+      cancelActiveHashScroll = null;
+    }
+  };
+
+  const tryScroll = () => {
+    if (done) return true;
+    if (scrollToCurrentHash(hash)) {
+      cleanup();
+      return true;
+    }
+    return false;
+  };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("wheel", cleanup, { passive: true, once: true });
+    window.addEventListener("touchstart", cleanup, { passive: true, once: true });
+  }
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    observer = new MutationObserver(() => {
+      tryScroll();
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["id", "name"],
+    });
+  }
+  poll = setInterval(tryScroll, 100);
+  timer = setTimeout(cleanup, timeoutMs);
+  cancelActiveHashScroll = cleanup;
+  return cleanup;
+};
+
 // ====================================================================
 // 2. PURE HELPERS
 // ====================================================================
@@ -408,6 +510,7 @@ const isStaticExportMode = () =>
 
 const isNavigationAbortError = (err) => {
   if (!err) return false;
+  if (typeof err === "object" && err.isDinouNavError) return false;
   const name = typeof err === "object" ? String(err.name || "") : "";
   const msg = typeof err === "object" ? String(err.message || "") : String(err);
   return (
@@ -425,19 +528,39 @@ const isNavigationAbortError = (err) => {
 
 const activeClientFetchControllers = new Set();
 
-const abortAwareFetch = (url, init = {}) => {
+const abortAwareFetch = (url, init = {}, navSignal = null) => {
   if (isStaticExportUnloading()) {
     return new Promise(() => {});
   }
   const controller =
     typeof AbortController !== "undefined" ? new AbortController() : null;
+  let onNavAbort = null;
   if (controller) {
     activeClientFetchControllers.add(controller);
+    if (navSignal) {
+      if (navSignal.aborted) {
+        try {
+          controller.abort();
+        } catch {}
+      } else {
+        onNavAbort = () => {
+          try {
+            controller.abort();
+          } catch {}
+        };
+        navSignal.addEventListener("abort", onNavAbort, { once: true });
+      }
+    }
   }
   return fetch(url, {
     ...init,
     signal: controller ? controller.signal : init.signal,
   }).finally(() => {
+    if (navSignal && onNavAbort) {
+      try {
+        navSignal.removeEventListener("abort", onNavAbort);
+      } catch {}
+    }
     if (controller) {
       activeClientFetchControllers.delete(controller);
     }
@@ -771,26 +894,54 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
       volatilePageCacheKeys.add(url);
     }
   }
+  const myNavSeq = isPrefetch || isInitialHydration ? null : activeNavSeq;
+  const myNavSignal =
+    !isPrefetch && !isInitialHydration && activeNavController
+      ? activeNavController.signal
+      : null;
+  const isSuperseded = () =>
+    Boolean(
+      (myNavSignal && myNavSignal.aborted) ||
+        (myNavSeq !== null && myNavSeq !== activeNavSeq)
+    );
+  let cachePromise = null;
+  const deleteOwnPageCacheEntry = () => {
+    if (cachePromise && pageCache.get(url) === cachePromise) {
+      pageCache.delete(url);
+    }
+  };
   const fetchPageOnce = () =>
-    abortAwareFetch(payloadUrl, {
-      cache: staticExport && !version ? "default" : "no-store",
-    });
+    abortAwareFetch(
+      payloadUrl,
+      {
+        cache: staticExport && !version ? "default" : "no-store",
+      },
+      myNavSignal
+    );
   const fetchPromise = inlineRes
     ? Promise.resolve(inlineRes)
     : fetchWithInitialHydrationRetry(fetchPageOnce, isInitialHydration)
         .then((res) => {
+        if (isStaticExportUnloading() || isSuperseded()) {
+          deleteOwnPageCacheEntry();
+          try {
+            res.body?.cancel?.();
+          } catch {}
+          return new Promise(() => {});
+        }
         if (res.headers.has("x-rsc-redirect")) {
           const redirectUrl = res.headers.get("x-rsc-redirect");
           const isCurrentTarget =
             typeof window !== "undefined" &&
+            !isSuperseded() &&
             getCurrentRoute() === url.split("#")[0];
           pageCache.delete(url);
+          try {
+            res.body?.cancel?.();
+          } catch {}
           if (isCurrentTarget && redirectUrl) {
             executeRscRedirect(redirectUrl);
           }
-          return new Promise(() => {});
-        }
-        if (isStaticExportUnloading()) {
           return new Promise(() => {});
         }
         if (
@@ -809,6 +960,26 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         if (staticExport) {
           return bufferStaticExportResponse(res);
         }
+        const contentType = (res.headers.get("content-type") || "").toLowerCase();
+        if (
+          !res.ok &&
+          res.status >= 500 &&
+          !contentType.includes("text/x-component") &&
+          res.headers.get("x-dinou-has-error") !== "true"
+        ) {
+          try {
+            res.body?.cancel?.();
+          } catch {}
+          if (isPrefetch) {
+            deleteOwnPageCacheEntry();
+            return new Promise(() => {});
+          }
+          erroredPageCacheKeys.add(url);
+          const navErr = new Error(`Navigation failed with HTTP ${res.status}`);
+          navErr.isDinouNavError = true;
+          navErr.status = res.status;
+          throw navErr;
+        }
         if (res.status >= 500 || res.headers.get("x-dinou-has-error") === "true") {
           erroredPageCacheKeys.add(url);
         }
@@ -820,9 +991,28 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         }
         return wrapAbortSafeResponse(res);
       }, (err) => {
-        if (isStaticExportUnloading() || isNavigationAbortError(err)) {
+        if (isStaticExportUnloading() || isSuperseded()) {
+          deleteOwnPageCacheEntry();
           return new Promise(() => {});
         }
+        if (isPrefetch) {
+          deleteOwnPageCacheEntry();
+          return new Promise(() => {});
+        }
+        if (!isInitialHydration && isNavigationAbortError(err)) {
+          erroredPageCacheKeys.add(url);
+          const navErr = new Error(
+            (err && typeof err === "object" && err.message) ||
+              "Network error while navigating"
+          );
+          navErr.isDinouNavError = true;
+          throw navErr;
+        }
+        if (isNavigationAbortError(err)) {
+          deleteOwnPageCacheEntry();
+          return new Promise(() => {});
+        }
+        erroredPageCacheKeys.add(url);
         throw err;
       });
 
@@ -835,6 +1025,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
       },
     }
   );
+  cachePromise = promise;
 
   promise.catch(() => {});
   setBoundedPageCache(url, promise);
@@ -881,27 +1072,55 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
   }
 
   const inlineRes = isInitialHydration && !version ? consumeInlineRscResponse("L") : null;
+  const myLayoutNavSeq = isInitialHydration ? null : activeNavSeq;
+  const myLayoutNavSignal =
+    !isInitialHydration && activeNavController
+      ? activeNavController.signal
+      : null;
+  const isLayoutSuperseded = () =>
+    Boolean(
+      (myLayoutNavSignal && myLayoutNavSignal.aborted) ||
+        (myLayoutNavSeq !== null && myLayoutNavSeq !== activeNavSeq)
+    );
+  let layoutCachePromise = null;
+  const deleteOwnLayoutCacheEntry = () => {
+    if (layoutCachePromise && layoutCache.get(cacheKey) === layoutCachePromise) {
+      layoutCache.delete(cacheKey);
+    }
+  };
   const fetchLayoutOnce = () =>
-    abortAwareFetch(layoutUrl, {
-      cache: staticExport && !version ? "default" : "no-store",
-    });
+    abortAwareFetch(
+      layoutUrl,
+      {
+        cache: staticExport && !version ? "default" : "no-store",
+      },
+      myLayoutNavSignal
+    );
   const fetchPromise = inlineRes
     ? Promise.resolve(inlineRes)
     : fetchWithInitialHydrationRetry(fetchLayoutOnce, isInitialHydration)
         .then(
         (res) => {
+          if (isStaticExportUnloading() || isLayoutSuperseded()) {
+            deleteOwnLayoutCacheEntry();
+            try {
+              res.body?.cancel?.();
+            } catch {}
+            return new Promise(() => {});
+          }
           if (res.headers.has("x-rsc-redirect")) {
             const redirectUrl = res.headers.get("x-rsc-redirect");
             const isCurrentLayout =
               typeof window !== "undefined" &&
+              !isLayoutSuperseded() &&
               getLayoutKey(window.location.pathname) === layoutKey;
             layoutCache.delete(cacheKey);
+            try {
+              res.body?.cancel?.();
+            } catch {}
             if (isCurrentLayout && redirectUrl) {
               executeRscRedirect(redirectUrl);
             }
-            return new Promise(() => {});
-          }
-          if (isStaticExportUnloading()) {
             return new Promise(() => {});
           }
           if (
@@ -914,6 +1133,22 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
           }
           if (staticExport) {
             return bufferStaticExportResponse(res);
+          }
+          const layoutContentType = (res.headers.get("content-type") || "").toLowerCase();
+          if (
+            !res.ok &&
+            res.status >= 500 &&
+            !layoutContentType.includes("text/x-component") &&
+            res.headers.get("x-dinou-has-error") !== "true"
+          ) {
+            erroredLayoutCacheKeys.add(cacheKey);
+            try {
+              res.body?.cancel?.();
+            } catch {}
+            const navErr = new Error(`Layout navigation failed with HTTP ${res.status}`);
+            navErr.isDinouNavError = true;
+            navErr.status = res.status;
+            throw navErr;
           }
           if (!res.ok) {
             console.warn(
@@ -932,9 +1167,24 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
           return wrapAbortSafeResponse(res);
         },
         (err) => {
-          if (isStaticExportUnloading() || isNavigationAbortError(err)) {
+          if (isStaticExportUnloading() || isLayoutSuperseded()) {
+            deleteOwnLayoutCacheEntry();
             return new Promise(() => {});
           }
+          if (!isInitialHydration && isNavigationAbortError(err)) {
+            erroredLayoutCacheKeys.add(cacheKey);
+            const navErr = new Error(
+              (err && typeof err === "object" && err.message) ||
+                "Network error while loading layout"
+            );
+            navErr.isDinouNavError = true;
+            throw navErr;
+          }
+          if (isNavigationAbortError(err)) {
+            deleteOwnLayoutCacheEntry();
+            return new Promise(() => {});
+          }
+          erroredLayoutCacheKeys.add(cacheKey);
           throw err;
         }
       );
@@ -948,6 +1198,7 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
       },
     }
   );
+  layoutCachePromise = promise;
 
   promise.catch(() => {});
   setBoundedLayoutCache(cacheKey, promise);
@@ -1086,6 +1337,10 @@ class ErrorBoundary extends Component {
 
   componentDidCatch(error, errorInfo) {
     if (isStaticExportUnloading() || isNavigationAbortError(error)) return;
+    if (error && error.isDinouNavError) {
+      console.warn("[Dinou Router] Navigation failed:", error.message);
+      return;
+    }
     console.error("[Dinou] ErrorBoundary caught error:", error, errorInfo);
     if (this.props.onError) {
       this.props.onError(error);
@@ -1102,6 +1357,61 @@ class ErrorBoundary extends Component {
     if (this.state.hasError) {
       if (isStaticExportUnloading() || isNavigationAbortError(this.state.error)) {
         return null;
+      }
+      if (this.state.error && this.state.error.isDinouNavError) {
+        const retryNav = () => {
+          clearErroredCaches();
+          this.setState({ hasError: false, error: null }, () => {
+            if (typeof window !== "undefined" && typeof window.__DINOU_ROUTER_REFRESH__ === "function") {
+              window.__DINOU_ROUTER_REFRESH__({ layout: true });
+            }
+          });
+        };
+        return (
+          <html lang="en">
+            <head>
+              <meta charSet="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1" />
+              <title>Navigation Failed</title>
+            </head>
+            <body style={{ margin: 0, padding: "24px", fontFamily: "system-ui, sans-serif" }}>
+              <div
+                data-dinou-nav-error="true"
+                role="alert"
+                style={{
+                  maxWidth: "720px",
+                  margin: "24px auto",
+                  padding: "24px",
+                  backgroundColor: "#fff7ed",
+                  border: "1px solid #fdba74",
+                  borderRadius: "10px",
+                  color: "#9a3412",
+                }}
+              >
+                <h2 style={{ margin: "0 0 8px 0" }}>Navigation Failed</h2>
+                <p style={{ margin: "0 0 16px 0" }}>
+                  {this.state.error?.message || "Network error while loading route."}
+                </p>
+                <button
+                  type="button"
+                  data-dinou-nav-retry="true"
+                  onClick={retryNav}
+                  style={{
+                    padding: "8px 16px",
+                    borderRadius: "6px",
+                    border: "1px solid #ea580c",
+                    background: "#ea580c",
+                    color: "#ffffff",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            </body>
+          </html>
+        );
       }
       if (this.props.fallback) {
         return this.props.fallback(this.state.error);
@@ -1194,11 +1504,14 @@ class ErrorBoundary extends Component {
 function Router() {
   const [route, setRoute] = useState(getCurrentRoute());
   const [isPopState, setIsPopState] = useState(false);
+  const [navScrollMode, setNavScrollMode] = useState("initial");
   const [isPending, startTransition] = useTransition();
   const [version, setVersion] = useState(0);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [navError, setNavError] = useState(null);
   const [navCount, setNavCount] = useState(0);
+  const activeHistoryKeyRef = useRef(getOrInitHistoryScrollKey());
+  const isRestoringScrollRef = useRef(false);
 
   // If the initial SSR render had a page-level error wrapped inside a working layout,
   // we hydrate the layout normally so the navbar/sidebar are fully interactive,
@@ -1248,24 +1561,37 @@ function Router() {
 
     // 🛡️ NAVIGATE PROTECTION: Hash Detection
     if (isHashChangeOnly(finalPath)) {
-      if (options.replace) {
-        window.history.replaceState(null, "", finalPath);
-      } else {
-        window.history.pushState(null, "", finalPath);
+      if (!isRestoringScrollRef.current) {
+        setBoundedScrollCache(activeHistoryKeyRef.current, window.scrollY);
       }
+      const nextHashHistKey = options.replace
+        ? activeHistoryKeyRef.current
+        : `h${++scrollHistorySeq}`;
+      const nextHashState = {
+        ...(window.history.state && typeof window.history.state === "object"
+          ? window.history.state
+          : {}),
+        __dinouScrollKey: nextHashHistKey,
+      };
+      if (options.replace) {
+        window.history.replaceState(nextHashState, "", finalPath);
+      } else {
+        window.history.pushState(nextHashState, "", finalPath);
+      }
+      activeHistoryKeyRef.current = nextHashHistKey;
 
-      // Manual scroll
-      const hash = new URL(finalPath, window.location.origin).hash;
-      const id = hash.replace("#", "");
-      const element = document.getElementById(id);
-      if (element) {
-        element.scrollIntoView({ behavior: "auto" });
+      if (options.scroll !== false) {
+        const hash = new URL(finalPath, window.location.origin).hash;
+        scheduleHashScroll(hash);
       }
       return; // CRITICAL STOP
     }
 
     const routeWithoutHash = finalPath.split("#")[0] || "/";
+    const wasErroredPage =
+      erroredPageCacheKeys.has(routeWithoutHash) || !pageCache.has(routeWithoutHash);
 
+    beginClientNavigation();
     clearErroredCaches();
     const isVolatilePage = volatilePageCacheKeys.has(routeWithoutHash);
     if (options.fresh || isVolatilePage) {
@@ -1301,21 +1627,35 @@ function Router() {
     }
 
     // Normal RSC Navigation
-    setBoundedScrollCache(
-      window.location.pathname + window.location.search,
-      window.scrollY,
-    );
-    if (options.replace) {
-      window.history.replaceState(null, "", finalPath);
-    } else {
-      window.history.pushState(null, "", finalPath);
+    if (!isRestoringScrollRef.current) {
+      setBoundedScrollCache(activeHistoryKeyRef.current, window.scrollY);
     }
+    const nextHistKey = options.replace
+      ? activeHistoryKeyRef.current
+      : `h${++scrollHistorySeq}`;
+    const nextHistoryState = {
+      ...(window.history.state && typeof window.history.state === "object"
+        ? window.history.state
+        : {}),
+      __dinouScrollKey: nextHistKey,
+    };
+    if (options.replace) {
+      window.history.replaceState(nextHistoryState, "", finalPath);
+    } else {
+      window.history.pushState(nextHistoryState, "", finalPath);
+    }
+    activeHistoryKeyRef.current = nextHistKey;
+    const shouldScroll = options.scroll !== false;
 
     flushPendingSsrStreams();
     startTransition(() => {
       setIsPopState(false);
+      setNavScrollMode(shouldScroll ? "top" : "none");
       setRoute(routeWithoutHash);
-      if (options.fresh || (isVolatilePage && routeWithoutHash === route)) {
+      if (
+        options.fresh ||
+        ((isVolatilePage || wasErroredPage) && routeWithoutHash === route)
+      ) {
         setVersion((v) => v + 1);
       }
       if (shouldBumpLayoutVersion) {
@@ -1330,6 +1670,7 @@ function Router() {
   const forward = () => window.history.forward();
   const refresh = useCallback((options = {}) => {
     initialPageErrorRef.current = null;
+    beginClientNavigation();
     clearErroredCaches();
     if (typeof window !== "undefined" && window.__DINOU_ACTIVE_LAYOUT__) {
       window.__DINOU_ACTIVE_LAYOUT__ = null;
@@ -1357,6 +1698,7 @@ function Router() {
 
     flushPendingSsrStreams();
     startTransition(() => {
+      setNavScrollMode("none");
       setVersion((v) => v + 1);
       if (shouldRefreshLayout) {
         setLayoutVersion((v) => v + 1);
@@ -1441,16 +1783,35 @@ function Router() {
       navigate(href);
     };
 
-    const onPopState = () => {
+    const onScroll = () => {
+      if (isRestoringScrollRef.current) return;
+      setBoundedScrollCache(activeHistoryKeyRef.current, window.scrollY);
+    };
+
+    const onPopState = (event) => {
+      if (!isRestoringScrollRef.current) {
+        setBoundedScrollCache(activeHistoryKeyRef.current, window.scrollY);
+      }
+      const nextHistKey =
+        event && event.state && typeof event.state.__dinouScrollKey === "string"
+          ? event.state.__dinouScrollKey
+          : getOrInitHistoryScrollKey();
+      activeHistoryKeyRef.current = nextHistKey;
+
       initialPageErrorRef.current = null;
       clearErroredCaches();
       if (typeof window !== "undefined" && window.__DINOU_ACTIVE_LAYOUT__) {
         window.__DINOU_ACTIVE_LAYOUT__ = null;
       }
       const target = getCurrentRoute();
+      if (target !== route) {
+        beginClientNavigation();
+        isRestoringScrollRef.current = true;
+      }
       flushPendingSsrStreams();
       startTransition(() => {
         setIsPopState(true);
+        setNavScrollMode("restore");
         setRoute(target);
         setNavError(null);
         setNavCount((c) => c + 1);
@@ -1458,24 +1819,20 @@ function Router() {
 
       if (window.location.hash) {
         requestAnimationFrame(() => {
-          if (!scrollToCurrentHash()) {
-            let frames = 0;
-            const interval = setInterval(() => {
-              frames++;
-              if (scrollToCurrentHash() || frames > 20) {
-                clearInterval(interval);
-              }
-            }, 50);
-          }
+          scheduleHashScroll(window.location.hash);
         });
       } else if (target === route) {
+        isRestoringScrollRef.current = true;
         requestAnimationFrame(() => {
-          const savedY = scrollCache.get(target);
+          const savedY = scrollCache.get(nextHistKey);
           if (savedY !== undefined) {
             window.scrollTo(0, savedY);
           } else {
             window.scrollTo(0, 0);
           }
+          requestAnimationFrame(() => {
+            isRestoringScrollRef.current = false;
+          });
         });
       }
     };
@@ -1483,62 +1840,61 @@ function Router() {
     const onHashChange = () => {
       if (window.location.hash) {
         requestAnimationFrame(() => {
-          if (!scrollToCurrentHash()) {
-            let frames = 0;
-            const interval = setInterval(() => {
-              frames++;
-              if (scrollToCurrentHash() || frames > 20) {
-                clearInterval(interval);
-              }
-            }, 50);
-          }
+          scheduleHashScroll(window.location.hash);
         });
       }
     };
 
+    window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("click", onNavigate);
     window.addEventListener("popstate", onPopState);
     window.addEventListener("hashchange", onHashChange);
 
     return () => {
+      window.removeEventListener("scroll", onScroll);
       window.removeEventListener("click", onNavigate);
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener("hashchange", onHashChange);
     };
   }, [route]);
 
-  // 🔌 EFFECT 3: Scroll Management (Restoration)
+  // 🔌 EFFECT 3: Scroll Management (Restoration & Opt-Out)
   useLayoutEffect(() => {
-    requestAnimationFrame(() => {
-      if (window.location.hash) return;
+    if (navScrollMode === "initial" || navScrollMode === "none") {
+      isRestoringScrollRef.current = false;
+      return;
+    }
+    if (window.location.hash) {
+      isRestoringScrollRef.current = false;
+      return;
+    }
 
-      if (isPopState) {
-        const key = route;
-        const savedY = scrollCache.get(key);
-        if (savedY !== undefined) {
+    if (navScrollMode === "restore" || isPopState) {
+      const histKey = activeHistoryKeyRef.current;
+      const savedY = scrollCache.get(histKey);
+      isRestoringScrollRef.current = true;
+      requestAnimationFrame(() => {
+        if (!window.location.hash && savedY !== undefined) {
           window.scrollTo(0, savedY);
         }
-      } else {
-        window.scrollTo(0, 0);
-      }
-    });
-  }, [route, isPopState]);
+        requestAnimationFrame(() => {
+          isRestoringScrollRef.current = false;
+        });
+      });
+    } else {
+      requestAnimationFrame(() => {
+        if (!window.location.hash) {
+          window.scrollTo(0, 0);
+        }
+      });
+    }
+  }, [route, isPopState, navScrollMode, navCount]);
 
-  // 🔌 EFFECT 4: Scroll Management (Hash on new page)
+  // 🔌 EFFECT 4: Scroll Management (Hash on new page / async Suspense)
   useEffect(() => {
     if (!window.location.hash) return;
-    if (scrollToCurrentHash()) return;
-
-    let frames = 0;
-    const interval = setInterval(() => {
-      frames++;
-      if (scrollToCurrentHash() || frames > 20) {
-        clearInterval(interval);
-      }
-    }, 50);
-
-    return () => clearInterval(interval);
-  }, [route]);
+    return scheduleHashScroll(window.location.hash);
+  }, [route, navCount]);
 
   // RSC Segmented Navigation Logic
   const cleanRoutePath = route.split("?")[0].split("#")[0];
@@ -1669,6 +2025,9 @@ const onCaughtError = (error) => {
     return;
   }
   if (isNavigationAbortError(error)) {
+    return;
+  }
+  if (error && error.isDinouNavError) {
     return;
   }
   console.error(error);
