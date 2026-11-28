@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added / Hardened
 
+#### Remote Storage Outage, Timeout & Fault-Tolerance Resilience (`Stage 3 / Check #Z8`)
+- **Added bounded per-operation I/O timeouts across all remote storage adapters (`dinou/core/storage-adapter.js`, `dinou/server.d.ts`)**:
+  - Added `timeoutMs` option (`default: 5000`, overrideable via `DINOU_STORAGE_TIMEOUT_MS`, `0` to disable), `withStorageTimeout()` (with `clearTimeout` cleanup in `finally`, late-rejection suppression `.catch(() => {})`, and `err.code = "DINOU_STORAGE_TIMEOUT"`), and request-scoped timeout short-circuiting (`runWithRequestScopedTimeout` via `requestStorage` `_dinouTimedOutStorages` in `storage-adapter.js`, `handler.js`, `request-context.js`) to `RedisStorage`, `CloudflareKVStorage`, and `DenoKVStorage`, eliminating cascading multi-timeout amplification (`N × timeoutMs`) per request during remote storage stalls while probing fresh on the very next request after recovery.
+  - Exported `CloudflareKVStorageOptions` and `DenoKVStorageOptions` and added `timeoutMs?: number` to `RedisStorageOptions` in `dinou/server.d.ts`.
+- **Prevented `_deletedKeys`, `_mutationEpoch`, and `InvertedTagIndex` state poisoning on failed writes/deletes (`dinou/core/storage-adapter.js`)**:
+  - Moved `_unmarkDeleted(key)`, `_markDeleted(key)`, and tag-index mutations strictly AFTER the underlying I/O succeeds across `FileSystemStorage`, `CloudflareKVStorage`, `RedisStorage`, and `DenoKVStorage`, so failed `set()` / `delete()` calls during an outage never leave stale tombstones or corrupted inverted tag indices behind on recovery.
+  - Guarded `FileSystemStorage.keys()` directory traversal against `EACCES`/`EPERM` read failures.
+- **Hardened SSR, RSC, PPR, `<DinouCacheSlot>`, SWR & `revalidateTag()` against remote storage outages (`dinou/core/handler.js`, `dinou/core/ppr-runtime.js`, `dinou/core/cache-slot.js`, `dinou/core/cache-revalidate.js`)**:
+  - Wrapped previously unguarded `storage.get()`, `storage.isKeyDeleted()`, `storage.getTagInvalidatedAtAsync()`, `storage.markTagInvalidatedAsync()`, `storage.keys()`, `storage.findTargetsByTag()`, `storage.listKeysWithMetadata()`, `storage.delete()`, and `env.ASSETS` hydration `storage.set()` calls across SSR (`handler.js`), PPR (`ppr-runtime.js`), slot rendering/freshness (`cache-slot.js`), and tag/page revalidation (`cache-revalidate.js`) so hard outages (`ECONNREFUSED`) and hung sockets degrade cleanly to live `200` SSR/RSC/Slot rendering without `500`s, unhandled promise rejections, or leaked SWR locks (`regenerating`, `inFlightGenerations`, `inflightPageRevalidations`).
+
 #### Advanced Client Router UX — Navigation Cancellation, History-Accurate Scroll, `{ scroll: false }`, Async `#hash` & Offline/5xx Recovery (`Stage 2 / Check #Z7`)
 - **Added monotonic `activeNavSeq` + per-navigation `AbortController` race cancellation (`dinou/core/client.jsx`, `dinou/core/client-webpack.jsx`)**:
   - Wired `beginClientNavigation()` into `navigate()`, `onPopState()`, and `refresh()` and plumbed the active navigation `AbortSignal` through `abortAwareFetch()` into `getPagePayload()` and `getLayoutPayload()`.

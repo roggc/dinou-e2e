@@ -62,11 +62,16 @@ async function readShellJsonFromStorage(storage, key, platformContext, reqUrl) {
       }
     } catch (e) {}
   }
-  const isDeleted =
-    storage &&
-    (typeof storage.isKeyDeleted === "function"
-      ? await storage.isKeyDeleted(key)
-      : typeof storage.isDeleted === "function" && storage.isDeleted(key));
+  let isDeleted = false;
+  if (storage) {
+    try {
+      isDeleted = Boolean(
+        typeof storage.isKeyDeleted === "function"
+          ? await storage.isKeyDeleted(key)
+          : typeof storage.isDeleted === "function" && storage.isDeleted(key)
+      );
+    } catch (e) {}
+  }
   if (isDeleted) {
     return null;
   }
@@ -128,11 +133,16 @@ async function readRscTextFromStorage(storage, key, platformContext, reqUrl) {
       }
     } catch (e) {}
   }
-  const isDeleted =
-    storage &&
-    (typeof storage.isKeyDeleted === "function"
-      ? await storage.isKeyDeleted(key)
-      : typeof storage.isDeleted === "function" && storage.isDeleted(key));
+  let isDeleted = false;
+  if (storage) {
+    try {
+      isDeleted = Boolean(
+        typeof storage.isKeyDeleted === "function"
+          ? await storage.isKeyDeleted(key)
+          : typeof storage.isDeleted === "function" && storage.isDeleted(key)
+      );
+    } catch (e) {}
+  }
   if (isDeleted) {
     return null;
   }
