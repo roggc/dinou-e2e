@@ -386,7 +386,7 @@ const consumeInlineRscResponse = (kind) => {
       };
       if (document.readyState === "complete" && !window[doneName]) {
         setTimeout(() => {
-          if (!closed) {
+          if (!closed && !isStaticExportUnloading()) {
             closed = true;
             try {
               controller.close();
@@ -412,8 +412,12 @@ const isNavigationAbortError = (err) => {
   const msg = typeof err === "object" ? String(err.message || "") : String(err);
   return (
     name === "AbortError" ||
+    name === "ChunkLoadError" ||
     /^(?:Load failed|Failed to fetch|NetworkError|The operation was aborted|Error in input stream|Connection closed)/i.test(
       msg.trim()
+    ) ||
+    /(?:Loading (?:CSS )?chunk\s+\S+\s+failed|Importing a module script failed|error loading dynamically imported module|Failed to fetch dynamically imported module)/i.test(
+      msg
     ) ||
     /____(?:rsc_[a-z_]+|server_function)____.*due to access control checks/i.test(msg)
   );
@@ -485,7 +489,7 @@ if (typeof window !== "undefined") {
     if (!href || /^(?:mailto:|tel:|javascript:|#)/i.test(href.trim())) return;
     const finalPath = resolveUrl(href, window.location.pathname);
     if (!isExternalUrl(finalPath) && isHashChangeOnly(finalPath)) return;
-    window.__DINOU_STATIC_EXPORT_UNLOADING__ = true;
+    markDocumentUnloading();
   });
 }
 
@@ -989,7 +993,7 @@ const getErrorRSCPayload = (route, error) => {
           executeRscRedirect(redirectUrl);
           return new Promise(() => {});
         }
-        return res;
+        return wrapAbortSafeResponse(res);
       },
       (err) => {
         if (isStaticExportUnloading() || isNavigationAbortError(err)) {
@@ -1026,7 +1030,10 @@ const fetchSlotRSC = (slotId, options = {}) => {
         "x-dinou-current-path": currentPath,
       },
     }).then(
-      (res) => (isStaticExportUnloading() ? new Promise(() => {}) : res),
+      (res) =>
+        isStaticExportUnloading()
+          ? new Promise(() => {})
+          : wrapAbortSafeResponse(res),
       (err) => {
         if (isStaticExportUnloading() || isNavigationAbortError(err)) {
           return new Promise(() => {});

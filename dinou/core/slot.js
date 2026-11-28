@@ -165,8 +165,12 @@ function isSlotNavigationAbortError(err) {
   const msg = typeof err === "object" ? String(err.message || "") : String(err);
   return (
     name === "AbortError" ||
+    name === "ChunkLoadError" ||
     /^(?:Load failed|Failed to fetch|NetworkError|The operation was aborted|Error in input stream|Connection closed)/i.test(
       msg.trim()
+    ) ||
+    /(?:Loading (?:CSS )?chunk\s+\S+\s+failed|Importing a module script failed|error loading dynamically imported module|Failed to fetch dynamically imported module)/i.test(
+      msg
     ) ||
     /____(?:rsc_[a-z_]+|server_function)____.*due to access control checks/i.test(msg)
   );
@@ -186,7 +190,7 @@ function SlotErrorRenderer({ error, reset }) {
     return null;
   }, [error, isStaticExport, isAbort]);
 
-  if (isAbort && typeof window !== "undefined" && window.__DINOU_STATIC_EXPORT_UNLOADING__) {
+  if (isAbort) {
     return null;
   }
   if (!errorPromise) {
@@ -241,7 +245,12 @@ class SlotErrorBoundary extends Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    if (typeof window !== "undefined" && window.__DINOU_STATIC_EXPORT_UNLOADING__) return;
+    if (
+      (typeof window !== "undefined" && window.__DINOU_STATIC_EXPORT_UNLOADING__) ||
+      isSlotNavigationAbortError(error)
+    ) {
+      return;
+    }
     console.error("[Dinou] Page Error caught in Slot:", error, errorInfo);
   }
 
@@ -256,7 +265,10 @@ class SlotErrorBoundary extends Component {
 
   render() {
     if (this.state.hasError) {
-      if (typeof window !== "undefined" && window.__DINOU_STATIC_EXPORT_UNLOADING__) {
+      if (
+        (typeof window !== "undefined" && window.__DINOU_STATIC_EXPORT_UNLOADING__) ||
+        isSlotNavigationAbortError(this.state.error)
+      ) {
         return null;
       }
       const reset = () => {
