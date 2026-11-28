@@ -391,6 +391,10 @@ export function shouldExportDist2File(relPosixPath) {
   const segments = clean.split("/").filter(Boolean);
   if (segments.length === 0) return false;
 
+  if (segments.length === 1 && segments[0].toLowerCase() === "404.html") {
+    return true;
+  }
+
   if (segments[0].toLowerCase() === "slots") {
     return false;
   }
