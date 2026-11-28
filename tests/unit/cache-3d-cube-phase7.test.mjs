@@ -1517,7 +1517,7 @@ import { pathToFileURL } from "node:url";
 const BUNDLER = ${JSON.stringify(bundler)};
 const DINOU_ROOT = ${JSON.stringify(DINOU_ROOT)};
 const STATE_PATH = path.resolve(process.cwd(), "p7s2-state.json");
-const POISON = 999;
+const POISON = 999888777;
 
 function writeS(patch) {
   const cur = JSON.parse(fs.readFileSync(STATE_PATH, "utf8"));
