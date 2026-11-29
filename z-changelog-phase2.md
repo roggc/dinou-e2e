@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [10.0.8] - Unreleased
 
+### Verified (No Core Regression Found)
+
+#### React Compiler Deep Interoperability Across Esbuild, Rollup & Webpack (`Stage 5 / Check #Z10`)
+- Verified across **Esbuild, Rollup, and Webpack** (`tests/unit/react-compiler-parity.test.mjs`, `scripts/verify-react-compiler-ci.mjs`, and Playwright E2E `/t-z-react-compiler` across Chromium, Firefox & WebKit — 9/9 PASS):
+  - Default production builds (`reactCompiler !== false`) actively emit `react/compiler-runtime` (`react.memo_cache_sentinel`) and keep `<MemoizedLeaf>` strictly at `renders === 1` across repeated parent state updates without manual `React.memo`/`useMemo`/`useCallback`.
+  - `"use no memo"` selectively disables memoization per component (`renders === 4`), and `reactCompiler: false` cleanly disables compiler transforms across all 3 bundlers.
+  - Full zero-`#418` interoperability with React 19 `useActionState`, `useOptimistic`, `useTransition`, `"use server"` actions (zero server canary leak into `.dinou/dist3`), `useSearchParams()`, and `<DinouCacheSlot>` + `router.refreshSlot()`.
+
 ### Added / Hardened
 
 #### Production Operations, Graceful Shutdown, Streaming Compression & CLI Lifecycle (`Stage 4 / Check #Z9`)

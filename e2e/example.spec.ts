@@ -25507,4 +25507,124 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       expect(pageErrors).toEqual([]);
     });
   });
+
+  test.describe("⚛️ Series Z — Phase 2 — Stage 5 (Check #Z10): React Compiler Deep Interoperability", () => {
+    test("1. Auto-memoization render-count proof, \"use no memo\" opt-out, React 19 hooks (useOptimistic/useActionState/useTransition), \"use server\", useSearchParams & <DinouCacheSlot> refreshSlot (/t-z-react-compiler)", async ({
+      page,
+    }) => {
+      const pageErrors: string[] = [];
+      const consoleErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+
+      await page.goto("/t-z-react-compiler?filter=initial", { waitUntil: "networkidle" });
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        state: "attached",
+        timeout: 15000,
+      });
+
+      // Wait for initial mount render counts to settle
+      await expect(page.getByTestId("z10-memo-renders")).not.toHaveAttribute(
+        "data-render-count",
+        "0",
+        { timeout: 10000 }
+      );
+      await expect(page.getByTestId("z10-nomemo-renders")).not.toHaveAttribute(
+        "data-render-count",
+        "0",
+        { timeout: 10000 }
+      );
+
+      const initialMemoRenders = Number(
+        await page.getByTestId("z10-memo-renders").getAttribute("data-render-count")
+      );
+      const initialNoMemoRenders = Number(
+        await page.getByTestId("z10-nomemo-renders").getAttribute("data-render-count")
+      );
+
+      // 1. Click compiled parent increment 3 times
+      for (let i = 1; i <= 3; i++) {
+        await page.getByTestId("z10-inc-parent").click();
+        await expect(page.getByTestId("z10-parent-count")).toHaveText(String(i));
+      }
+
+      const afterMemoRenders = Number(
+        await page.getByTestId("z10-memo-renders").getAttribute("data-render-count")
+      );
+      if (!isDev) {
+        // Production builds enable React Compiler by default: <MemoizedLeaf> MUST stay at 1 render!
+        expect(initialMemoRenders).toBe(1);
+        expect(
+          afterMemoRenders,
+          "React Compiler must memoize <MemoizedLeaf> across unrelated parent state updates"
+        ).toBe(1);
+      } else {
+        expect(afterMemoRenders).toBeGreaterThanOrEqual(initialMemoRenders);
+      }
+
+      // Clicking the auto-memoized callback prop must still work cleanly (no stale closure)
+      await page.getByTestId("z10-memo-ping").click();
+      await expect(page.getByTestId("z10-ping-count")).toHaveText("1");
+
+      // 2. Click "use no memo" parent increment 3 times -> child MUST re-render every time!
+      for (let i = 1; i <= 3; i++) {
+        await page.getByTestId("z10-inc-nomemo").click();
+        await expect(page.getByTestId("z10-nomemo-parent-count")).toHaveText(String(i));
+      }
+      const afterNoMemoRenders = Number(
+        await page.getByTestId("z10-nomemo-renders").getAttribute("data-render-count")
+      );
+      expect(
+        afterNoMemoRenders - initialNoMemoRenders,
+        '"use no memo" parent must re-render its child on every state update'
+      ).toBeGreaterThanOrEqual(3);
+
+      // 3. useSearchParams() updates reactively under React Compiler memoization
+      await expect(page.getByTestId("z10-search-filter")).toHaveText("initial");
+      await page.getByTestId("z10-set-filter-active").click();
+      await expect(page.getByTestId("z10-search-filter")).toHaveText("active", {
+        timeout: 10000,
+      });
+      await page.getByTestId("z10-set-filter-archived").click();
+      await expect(page.getByTestId("z10-search-filter")).toHaveText("archived", {
+        timeout: 10000,
+      });
+
+      // 4. React 19 useActionState + useOptimistic + "use server" action & <DinouCacheSlot> refreshSlot
+      if (!process.env.IS_STATIC_EXPORT) {
+        await page.getByTestId("z10-note-input").fill("compiler");
+        await page.getByTestId("z10-submit-note").click();
+        await expect(page.getByTestId("z10-optimistic-items")).toContainText("COMPILER#", {
+          timeout: 10000,
+        });
+        const seqAfterAction = Number(
+          await page.getByTestId("z10-action-last-seq").textContent()
+        );
+        expect(seqAfterAction).toBeGreaterThanOrEqual(1);
+
+        const initialSlotSeq = Number(
+          await page.getByTestId("z10-slot-seq").getAttribute("data-slot-seq")
+        );
+        await page.getByTestId("z10-refresh-slot").click();
+        await expect
+          .poll(
+            async () =>
+              Number(await page.getByTestId("z10-slot-seq").getAttribute("data-slot-seq")),
+            { timeout: 10000 }
+          )
+          .toBeGreaterThan(initialSlotSeq);
+
+        // Reset shared server state for idempotent repeated runs
+        await page.getByTestId("z10-reset-state").click();
+      }
+
+      const hydrationErrors = consoleErrors.filter((e) =>
+        /hydrat|418|419|422|423|425|TypeError|ReferenceError/i.test(e)
+      );
+      expect(hydrationErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  });
 });
