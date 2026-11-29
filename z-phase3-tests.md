@@ -26,7 +26,7 @@ All 5 checks below are designed to be implemented and verified **incrementally (
 ## Master Checklist (Series Z — Phase 3)
 
 - [x] **Stage 1 — Check `#Z11`:** Multi-User Concurrency & `AsyncLocalStorage` Isolation Under Real Parallel HTTP Load (Zero Cross-User Session/Cookie/Header Leakage & Zero Deadlocks)
-- [ ] **Stage 2 — Check `#Z12`:** Clean-Room Tarball Packaging & Distribution Audit (`./dinou.tgz` / `npm pack` Zero-Hoisting Install, `exports`, `bin` & Types Verification)
+- [x] **Stage 2 — Check `#Z12`:** Clean-Room Tarball Packaging & Distribution Audit (`./dinou.tgz` / `npm pack` Zero-Hoisting Install, `exports`, `bin` & Types Verification)
 - [ ] **Stage 3 — Check `#Z13`:** PostCSS Ecosystem (`@import`, Tailwind v4 Hoisting, `url()` Rewriting) & Third-Party `"use client"` `node_modules` Interop Across Esbuild, Rollup & Webpack
 - [ ] **Stage 4 — Check `#Z14`:** Cross-OS Compiled Binaries (Windows `.exe` + Linux), Embedded VFS Integrity & Deno KV Large-Payload Seeding
 - [ ] **Stage 5 — Check `#Z15`:** HTTP Protocol Completeness (`ETag`/`304`, `HEAD`/`OPTIONS`), React 19 `<head>` Hoisting Parity & Dev DX Edge Cases (`port-selector`, Broken `dinou.config`)

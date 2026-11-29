@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [10.0.9] - Unreleased
 
+### Verified (No Core Regression Found)
+
+#### Clean-Room Tarball Packaging & Distribution Audit (`Stage 2 / Check #Z12`)
+- Verified via `tests/unit/clean-room-package.test.mjs` (3/3 PASS) with zero core regressions found:
+  - Live `npm pack` tarball (and `./dinou.tgz` when present) contains 100% of declared `main`, `types`, `bin`, `exports` subpaths (`.`, `./env`, `./server`, `./config`, `./adapters/node`, `./adapters/bun`, `./adapters/deno`, `./adapters/cloudflare`, `./adapters/netlify`), and `dinou/package.json#imports` vendored targets, with Unix LF shebang on `dinou/cli.js` and zero junk files (`.git`, `.dinou`, `.env*`, `test-results`, `node_modules`).
+  - Static bare-import audit across `dinou/` confirmed zero undeclared host-repo dependencies.
+  - Zero-hoisting clean-room workspace in `os.tmpdir()` (strictly outside `dinou-e2e`, with zero `typescript`, `@playwright/test`, `wrangler`, `@types/react`, or host app deps) cleanly resolved every `"exports"` subpath, ran `dinou typegen` and `dinou build:node:esbuild` through `.bin/dinou`, booted `dinou start:node:esbuild`, and served `200 OK` SSR HTML (`/` with `<Link>` and hashed CSS Modules, dynamic `/items/42`) and `POST /____server_function____`.
+
 ### Fixed / Hardened
 
 #### Multi-User Concurrency & `AsyncLocalStorage` Isolation (`Stage 1 / Check #Z11`)
