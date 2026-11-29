@@ -29,8 +29,8 @@ test("1. [#Z7] Client router UX parity across client.jsx, client-webpack.jsx, li
   );
   assert.match(
     linkSrc,
-    /push\([^)]*\{\s*fresh\s*,\s*scroll\s*\}/,
-    "Expected core/link.jsx to forward { fresh, scroll } to router.push()"
+    /scroll\s*===\s*false\s*\?\s*\{\s*fresh\s*,\s*scroll:\s*false\s*\}\s*:\s*\{\s*fresh\s*\}/,
+    "Expected core/link.jsx to forward { fresh, scroll: false } when scroll={false} while preserving { fresh } default shape"
   );
 
   for (const rel of ["core/client.jsx", "core/client-webpack.jsx"]) {
@@ -38,6 +38,15 @@ test("1. [#Z7] Client router UX parity across client.jsx, client-webpack.jsx, li
     assert.ok(
       src.includes("activeNavSeq") && src.includes("activeNavController"),
       `Expected ${rel} to implement monotonic activeNavSeq and per-navigation AbortController cancellation`
+    );
+    assert.ok(
+      src.includes("activeNavCacheEntries"),
+      `Expected ${rel} to synchronously evict aborted in-flight cache entries in beginClientNavigation`
+    );
+    assert.match(
+      src,
+      /getLayoutPayload\(lKey,\s*prefetchSearchPart,\s*0,\s*true\)/,
+      `Expected ${rel} __DINOU_PREFETCH__ to isolate layout prefetches with isPrefetch=true`
     );
     assert.ok(
       src.includes("__dinouScrollKey"),
@@ -56,6 +65,13 @@ test("1. [#Z7] Client router UX parity across client.jsx, client-webpack.jsx, li
       `Expected ${rel} to surface recoverable mid-SPA network/5xx errors instead of hanging forever`
     );
   }
+
+  const handlerSrc = fs.readFileSync(path.join(DINOU_ROOT, "core", "handler.js"), "utf8");
+  assert.match(
+    handlerSrc,
+    /bridge\.status\(500\);\s*bridge\.setHeader\("Content-Type",\s*"text\/x-component"\);\s*bridge\.setHeader\("x-dinou-has-error",\s*"true"\);/,
+    "Expected core/handler.js RSC 500 error catch path to set Content-Type: text/x-component and x-dinou-has-error: true"
+  );
 
   const slotSrc = fs.readFileSync(path.join(DINOU_ROOT, "core", "slot.js"), "utf8");
   assert.ok(

@@ -142,6 +142,7 @@ const scrollToCurrentHash = (rawHash = typeof window !== "undefined" ? window.lo
 
 let activeNavSeq = 0;
 let activeNavController = null;
+const activeNavCacheEntries = new Set();
 let scrollHistorySeq = 0;
 let cancelActiveHashScroll = null;
 
@@ -159,6 +160,14 @@ const beginClientNavigation = () => {
   if (cancelActiveHashScroll) {
     cancelActiveHashScroll();
     cancelActiveHashScroll = null;
+  }
+  if (activeNavCacheEntries.size > 0) {
+    for (const entry of activeNavCacheEntries) {
+      if (entry.cache.get(entry.key) === entry.promise) {
+        entry.cache.delete(entry.key);
+      }
+    }
+    activeNavCacheEntries.clear();
   }
   if (activeNavController) {
     const prev = activeNavController;
@@ -666,21 +675,30 @@ const buildStaticExportRscUrl = (rawRouteOrKey, fileName) => {
   return existingQuery ? `${baseRscPath}?${existingQuery}` : baseRscPath;
 };
 
-const wrapAbortSafeResponse = (res) => {
+const wrapAbortSafeResponse = (res, onComplete = null) => {
   if (
     !res ||
     !res.body ||
     typeof res.body.getReader !== "function" ||
     typeof ReadableStream === "undefined"
   ) {
+    if (onComplete) onComplete();
     return res;
   }
+  let completed = false;
+  const markComplete = () => {
+    if (!completed) {
+      completed = true;
+      if (onComplete) onComplete();
+    }
+  };
   const reader = res.body.getReader();
   const safeBody = new ReadableStream({
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
         if (done) {
+          markComplete();
           controller.close();
         } else {
           controller.enqueue(value);
@@ -905,7 +923,15 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         (myNavSeq !== null && myNavSeq !== activeNavSeq)
     );
   let cachePromise = null;
+  let activeNavEntry = null;
+  const untrackActiveNavEntry = () => {
+    if (activeNavEntry) {
+      activeNavCacheEntries.delete(activeNavEntry);
+      activeNavEntry = null;
+    }
+  };
   const deleteOwnPageCacheEntry = () => {
+    untrackActiveNavEntry();
     if (cachePromise && pageCache.get(url) === cachePromise) {
       pageCache.delete(url);
     }
@@ -935,6 +961,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
             typeof window !== "undefined" &&
             !isSuperseded() &&
             getCurrentRoute() === url.split("#")[0];
+          untrackActiveNavEntry();
           pageCache.delete(url);
           try {
             res.body?.cancel?.();
@@ -949,6 +976,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           (!res.ok ||
             (res.headers.get("content-type") || "").toLowerCase().includes("text/html"))
         ) {
+          untrackActiveNavEntry();
           if (!isPrefetch && !isInitialHydration) {
             window.__DINOU_STATIC_EXPORT_UNLOADING__ = true;
             window.location.replace(url);
@@ -958,6 +986,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           return new Promise(() => {});
         }
         if (staticExport) {
+          untrackActiveNavEntry();
           return bufferStaticExportResponse(res);
         }
         const contentType = (res.headers.get("content-type") || "").toLowerCase();
@@ -974,6 +1003,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
             deleteOwnPageCacheEntry();
             return new Promise(() => {});
           }
+          untrackActiveNavEntry();
           erroredPageCacheKeys.add(url);
           const navErr = new Error(`Navigation failed with HTTP ${res.status}`);
           navErr.isDinouNavError = true;
@@ -989,7 +1019,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         } else if (cacheMode === "static" || cacheMode === "dynamic") {
           volatilePageCacheKeys.delete(url);
         }
-        return wrapAbortSafeResponse(res);
+        return wrapAbortSafeResponse(res, untrackActiveNavEntry);
       }, (err) => {
         if (isStaticExportUnloading() || isSuperseded()) {
           deleteOwnPageCacheEntry();
@@ -1000,6 +1030,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           return new Promise(() => {});
         }
         if (!isInitialHydration && isNavigationAbortError(err)) {
+          untrackActiveNavEntry();
           erroredPageCacheKeys.add(url);
           const navErr = new Error(
             (err && typeof err === "object" && err.message) ||
@@ -1012,6 +1043,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           deleteOwnPageCacheEntry();
           return new Promise(() => {});
         }
+        untrackActiveNavEntry();
         erroredPageCacheKeys.add(url);
         throw err;
       });
@@ -1029,10 +1061,14 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
 
   promise.catch(() => {});
   setBoundedPageCache(url, promise);
+  if (myNavSignal) {
+    activeNavEntry = { cache: pageCache, key: url, promise };
+    activeNavCacheEntries.add(activeNavEntry);
+  }
   return promise;
 };
 
-const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
+const getLayoutPayload = (layoutKey, searchPart = "", version = 0, isPrefetch = false) => {
   if (!layoutKey) return null;
   const staticExport = isStaticExportMode();
   const cacheKey = staticExport ? layoutKey : `${layoutKey}${searchPart}`;
@@ -1052,6 +1088,7 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
   }
 
   const isInitialHydration =
+    !isPrefetch &&
     typeof document !== "undefined" &&
     (!document.body || document.body.getAttribute("data-hydrated") !== "true");
   const buildId =
@@ -1072,9 +1109,9 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
   }
 
   const inlineRes = isInitialHydration && !version ? consumeInlineRscResponse("L") : null;
-  const myLayoutNavSeq = isInitialHydration ? null : activeNavSeq;
+  const myLayoutNavSeq = isPrefetch || isInitialHydration ? null : activeNavSeq;
   const myLayoutNavSignal =
-    !isInitialHydration && activeNavController
+    !isPrefetch && !isInitialHydration && activeNavController
       ? activeNavController.signal
       : null;
   const isLayoutSuperseded = () =>
@@ -1083,7 +1120,15 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
         (myLayoutNavSeq !== null && myLayoutNavSeq !== activeNavSeq)
     );
   let layoutCachePromise = null;
+  let activeLayoutNavEntry = null;
+  const untrackActiveLayoutNavEntry = () => {
+    if (activeLayoutNavEntry) {
+      activeNavCacheEntries.delete(activeLayoutNavEntry);
+      activeLayoutNavEntry = null;
+    }
+  };
   const deleteOwnLayoutCacheEntry = () => {
+    untrackActiveLayoutNavEntry();
     if (layoutCachePromise && layoutCache.get(cacheKey) === layoutCachePromise) {
       layoutCache.delete(cacheKey);
     }
@@ -1114,6 +1159,7 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
               typeof window !== "undefined" &&
               !isLayoutSuperseded() &&
               getLayoutKey(window.location.pathname) === layoutKey;
+            untrackActiveLayoutNavEntry();
             layoutCache.delete(cacheKey);
             try {
               res.body?.cancel?.();
@@ -1128,10 +1174,12 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
             (!res.ok ||
               (res.headers.get("content-type") || "").toLowerCase().includes("text/html"))
           ) {
+            untrackActiveLayoutNavEntry();
             layoutCache.delete(cacheKey);
             return new Promise(() => {});
           }
           if (staticExport) {
+            untrackActiveLayoutNavEntry();
             return bufferStaticExportResponse(res);
           }
           const layoutContentType = (res.headers.get("content-type") || "").toLowerCase();
@@ -1141,10 +1189,15 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
             !layoutContentType.includes("text/x-component") &&
             res.headers.get("x-dinou-has-error") !== "true"
           ) {
-            erroredLayoutCacheKeys.add(cacheKey);
             try {
               res.body?.cancel?.();
             } catch {}
+            if (isPrefetch) {
+              deleteOwnLayoutCacheEntry();
+              return new Promise(() => {});
+            }
+            untrackActiveLayoutNavEntry();
+            erroredLayoutCacheKeys.add(cacheKey);
             const navErr = new Error(`Layout navigation failed with HTTP ${res.status}`);
             navErr.isDinouNavError = true;
             navErr.status = res.status;
@@ -1164,14 +1217,19 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
           } else if (layoutCacheMode === "static" || layoutCacheMode === "dynamic") {
             volatileLayoutCacheKeys.delete(cacheKey);
           }
-          return wrapAbortSafeResponse(res);
+          return wrapAbortSafeResponse(res, untrackActiveLayoutNavEntry);
         },
         (err) => {
           if (isStaticExportUnloading() || isLayoutSuperseded()) {
             deleteOwnLayoutCacheEntry();
             return new Promise(() => {});
           }
+          if (isPrefetch) {
+            deleteOwnLayoutCacheEntry();
+            return new Promise(() => {});
+          }
           if (!isInitialHydration && isNavigationAbortError(err)) {
+            untrackActiveLayoutNavEntry();
             erroredLayoutCacheKeys.add(cacheKey);
             const navErr = new Error(
               (err && typeof err === "object" && err.message) ||
@@ -1184,6 +1242,7 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
             deleteOwnLayoutCacheEntry();
             return new Promise(() => {});
           }
+          untrackActiveLayoutNavEntry();
           erroredLayoutCacheKeys.add(cacheKey);
           throw err;
         }
@@ -1202,6 +1261,10 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0) => {
 
   promise.catch(() => {});
   setBoundedLayoutCache(cacheKey, promise);
+  if (myLayoutNavSignal) {
+    activeLayoutNavEntry = { cache: layoutCache, key: cacheKey, promise };
+    activeNavCacheEntries.add(activeLayoutNavEntry);
+  }
   return promise;
 };
 
@@ -1721,7 +1784,7 @@ function Router() {
         ? lKey
         : `${lKey}${prefetchSearchPart}`;
       if (lKey && !layoutCache.has(prefetchLayoutCacheKey)) {
-        getLayoutPayload(lKey, prefetchSearchPart);
+        getLayoutPayload(lKey, prefetchSearchPart, 0, true);
       }
       getPagePayload(cleanUrl, true);
     };

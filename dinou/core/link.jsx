@@ -63,7 +63,10 @@ export function Link({
 
     e.preventDefault();
     if (targetHref) {
-      push(resolvedHref || targetHref, { fresh, scroll });
+      push(
+        resolvedHref || targetHref,
+        scroll === false ? { fresh, scroll: false } : { fresh }
+      );
     }
   };
 

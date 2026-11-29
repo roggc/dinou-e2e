@@ -4379,6 +4379,11 @@ async function handleRequestInner(request, platformContext = {}) {
         };
         const errJsx = await getErrorJSX(reqPath, queryObj, serializedError, isDevelopment, { segment });
         bridge.status(500);
+        bridge.setHeader("Content-Type", "text/x-component");
+        bridge.setHeader("x-dinou-has-error", "true");
+        if (!bridge.headers.has("Cache-Control")) {
+          bridge.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+        }
         const manifest = getClientManifest();
         pipeRSC(errJsx, bridge, manifest, platformContext);
       }

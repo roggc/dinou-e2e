@@ -25345,9 +25345,15 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await page.goBack();
       await expect(page.locator("#z7-tall-b-page")).toBeVisible({ timeout: 10000 });
       await expect
-        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
-        .toBeGreaterThanOrEqual(520);
-      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeLessThanOrEqual(780);
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const y = Math.round(window.scrollY);
+              return y >= 520 && y <= 780;
+            }),
+          { timeout: 5000 }
+        )
+        .toBe(true);
 
       // Back -> tall-a?tab=5 @ Y≈1200
       await page.goBack();
@@ -25360,17 +25366,29 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await page.goForward();
       await expect(page.locator("#z7-tall-b-page")).toBeVisible({ timeout: 10000 });
       await expect
-        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
-        .toBeGreaterThanOrEqual(520);
-      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeLessThanOrEqual(780);
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const y = Math.round(window.scrollY);
+              return y >= 520 && y <= 780;
+            }),
+          { timeout: 5000 }
+        )
+        .toBe(true);
 
       // Forward -> tall-a (Entry 3) @ Y≈300
       await page.goForward();
       await expect(page.locator("#z7-tall-a-page")).toBeVisible({ timeout: 10000 });
       await expect
-        .poll(() => page.evaluate(() => Math.round(window.scrollY)), { timeout: 5000 })
-        .toBeGreaterThanOrEqual(200);
-      expect(await page.evaluate(() => Math.round(window.scrollY))).toBeLessThanOrEqual(420);
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const y = Math.round(window.scrollY);
+              return y >= 200 && y <= 420;
+            }),
+          { timeout: 5000 }
+        )
+        .toBe(true);
 
       const scrollCacheSize = await page.evaluate(
         () => (window as any).__DINOU_SCROLL_CACHE__?.size ?? 0
