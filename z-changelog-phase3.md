@@ -18,6 +18,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed / Hardened
 
+#### Cross-OS Compiled Binaries, Embedded VFS Integrity & Deno KV Large-Payload Seeding (`Stage 4 / Check #Z14`)
+- **Fixed nested `/src/` lookup disambiguation in embedded VFS (`dinou/core/vfs.js`)**:
+  - Updated `lookupVfs()` to resolve paths under `getRuntimeSrcRootNorm()` relative to the exact runtime `src/` root before falling back to generic `/src` / `lastIndexOf("/src")` matching. Previously, when a compiled binary ran from a working directory whose own path contained `/src/`, a nonexistent nested path like `<cwd>/src/missing/src/page.tsx` could falsely match root `src/page.tsx`.
+- **Prevented Deno KV 800 KiB `atomic()` transaction limit crashes on large pages & slots (`dinou/deno/seed-kv.js`, `dinou/core/storage-adapter.js`)**:
+  - Updated `setKvCache()` in `dinou/deno/seed-kv.js` and `DenoKVStorage.set()` in `dinou/core/storage-adapter.js` to stage chunked writes (`> 12` chunks, `KV_ATOMIC_CHUNK_BATCH = 12`, safely under Deno KV's official 819,200-byte atomic transaction cap even for multi-byte UTF-8 payloads) in bounded `atomic()` batches before committing the manifest pointer `["dinou_cache", key]`, and batched trailing old-chunk deletions (`KV_ATOMIC_DELETE_BATCH = 500`).
+  - Verified via `tests/unit/compiled-vfs-and-deno-kv.test.mjs` (3/3 PASS): cross-OS VFS lookups, strict 800 KiB mock harness + live `deno --unstable-kv` 950 KB HTML / 900 KB slot / Unicode `café/東京` round-trip, and live Windows `.exe` compiled binaries (**Node**, **Bun**, and **Deno**) running from isolated directories with zero `src/`, `node_modules/`, `dinou/`, `public/`, `.dinou/dist1`, or `.dinou/dist2` (SSR, nested layouts, Pure PPR, `<DinouCacheSlot>`, `/____rsc_slot____`, static assets, and `POST /____server_function____`).
+
 #### PostCSS Ecosystem & Third-Party `"use client"` `node_modules` Interop Across Esbuild, Rollup & Webpack (`Stage 3 / Check #Z13`)
 - **Expanded third-party `"use client"` package discovery & lockfile-agnostic caching (`dinou/core/scan-dependency-components.js`)**:
   - Extended supported module extensions from `/\.[jt]sx?$/` to `/\.[cm]?[jt]sx?$/` (excluding `.d.[cm]?ts`), enabling discovery of modern `.mjs` and `.cjs` client component libraries (e.g. scoped ESM packages like `@scope/ui` and legacy CommonJS widgets).
