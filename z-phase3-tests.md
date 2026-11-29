@@ -25,7 +25,7 @@ All 5 checks below are designed to be implemented and verified **incrementally (
 
 ## Master Checklist (Series Z — Phase 3)
 
-- [ ] **Stage 1 — Check `#Z11`:** Multi-User Concurrency & `AsyncLocalStorage` Isolation Under Real Parallel HTTP Load (Zero Cross-User Session/Cookie/Header Leakage & Zero Deadlocks)
+- [x] **Stage 1 — Check `#Z11`:** Multi-User Concurrency & `AsyncLocalStorage` Isolation Under Real Parallel HTTP Load (Zero Cross-User Session/Cookie/Header Leakage & Zero Deadlocks)
 - [ ] **Stage 2 — Check `#Z12`:** Clean-Room Tarball Packaging & Distribution Audit (`./dinou.tgz` / `npm pack` Zero-Hoisting Install, `exports`, `bin` & Types Verification)
 - [ ] **Stage 3 — Check `#Z13`:** PostCSS Ecosystem (`@import`, Tailwind v4 Hoisting, `url()` Rewriting) & Third-Party `"use client"` `node_modules` Interop Across Esbuild, Rollup & Webpack
 - [ ] **Stage 4 — Check `#Z14`:** Cross-OS Compiled Binaries (Windows `.exe` + Linux), Embedded VFS Integrity & Deno KV Large-Payload Seeding
