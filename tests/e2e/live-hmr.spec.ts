@@ -374,10 +374,38 @@ test.describe("🔥 Series Z — Phase 1 — Stage 4 (Check #Z4): Real-Browser L
           .toBe("rgb(12, 34, 56)");
 
         // 4. "use server" live edit: invoke initial action -> edit return value & add brand-new export -> invoke BOTH!
-        await page.getByTestId("z4-run-action").click();
-        await expect(page.getByTestId("z4-action-val")).toHaveText("action-v1", {
-          timeout: 15000,
-        });
+        // Note: CSS Module class renames and new Server Function exports trigger full HMR reloads.
+        // Wait for hydration (`body[data-hydrated="true"]`) and poll the click so an unhydrated SSR paint
+        // or a two-batch Windows chokidar reload settling mid-click never leaves the button click dropped.
+        const clickActionAndExpect = async (
+          buttonTestId: string,
+          expectedText: string
+        ) => {
+          await expect
+            .poll(
+              async () => {
+                try {
+                  await page.waitForSelector('body[data-hydrated="true"]', {
+                    state: "attached",
+                    timeout: 5000,
+                  });
+                  const current = await page
+                    .getByTestId("z4-action-val")
+                    .textContent();
+                  if (current === expectedText) return current;
+                  await page.getByTestId(buttonTestId).click({ timeout: 3000 });
+                  await page.waitForTimeout(250);
+                  return await page.getByTestId("z4-action-val").textContent();
+                } catch {
+                  return null;
+                }
+              },
+              { timeout: 30000, intervals: [300, 500, 800] }
+            )
+            .toBe(expectedText);
+        };
+
+        await clickActionAndExpect("z4-run-action", "action-v1");
 
         writeFileWithFreshMtime(
           actionsPath,
@@ -424,14 +452,8 @@ export default function HmrClientCounter() {
         await expect(page.getByTestId("z4-run-added")).toBeVisible({
           timeout: 35000,
         });
-        await page.getByTestId("z4-run-action").click();
-        await expect(page.getByTestId("z4-action-val")).toHaveText("action-v2", {
-          timeout: 15000,
-        });
-        await page.getByTestId("z4-run-added").click();
-        await expect(page.getByTestId("z4-action-val")).toHaveText("added-v2", {
-          timeout: 15000,
-        });
+        await clickActionAndExpect("z4-run-action", "action-v2");
+        await clickActionAndExpect("z4-run-added", "added-v2");
 
         // 5. Intentional syntax error -> dev server survives -> restore valid code -> browser recovers!
         const validPage = fs.readFileSync(pagePath, "utf8");
