@@ -309,7 +309,13 @@ function packDinouIntoTempTarball(packWorkDir) {
     );
     if (installedPkg.name === "dinou") {
       pkgSourceDir = path.join(packWorkDir, "pkg-src");
-      fs.cpSync(INSTALLED_PKG_DIR, pkgSourceDir, { recursive: true });
+      fs.cpSync(INSTALLED_PKG_DIR, pkgSourceDir, {
+        recursive: true,
+        filter: (src) => {
+          const base = path.basename(src);
+          return base !== "node_modules" && base !== ".git" && base !== ".dinou";
+        },
+      });
     }
   }
 

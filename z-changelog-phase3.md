@@ -18,6 +18,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed / Hardened
 
+#### HTTP Protocol Completeness, React 19 `<head>` Hoisting Parity & Dev DX Edge Cases (`Stage 5 / Check #Z15`)
+- **Added deterministic RFC 9110 weak `ETag` & conditional `If-None-Match` (`304 Not Modified`) revalidation for static assets (`dinou/core/static-assets.js`, `dinou/node/build.js`, `dinou/bun/build.js`, `dinou/deno/build.js`)**:
+  - Added `computeStaticEtag(stat)` (`W/"<sizeHex>-<mtimeHex>"`, zero file-content hashing overhead) and `isIfNoneMatchFresh(ifNoneMatchHeader, etag)` (RFC 9110 Section 13.1.2 weak comparison supporting `*`, single entity-tags with zero intermediate allocations on exact matches, weak/strong equivalence, and comma-separated tag lists) to `dinou/core/static-assets.js`.
+  - Wired `If-None-Match` -> `304 Not Modified` (empty body with matching `etag` and `cache-control` headers, evaluated before `Range` per RFC 9110 Section 13.2.2) and attached `etag` on `206` and `200`/`HEAD` static responses across Node (`dinou/node/build.js`), Bun (`dinou/bun/build.js`), and Deno (`dinou/deno/build.js`) production servers, while preserving `public, max-age=31536000, immutable` on hashed bundles and `public, max-age=0, must-revalidate` on mutable `public/` assets.
+- **Verified `HEAD`, `port-selector.js`, Dev Config Survival & Cross-Browser React 19 `<head>` Hoisting (Zero Regressions)**:
+  - Verified via `tests/unit/http-protocol-and-dx.test.mjs` (3/3 PASS): live `ETag` + `304 Not Modified` (single & comma-separated lists, mismatch -> `200`), zero-body `HEAD` on static assets and SSR HTML pages, immutable chunk `Cache-Control` + `ETag`/`304`, Node/Bun/Deno template parity, `port-selector.js` dual-port `[P, P+1]` collision detection & non-TTY CI fail-fast, and live `dev:esbuild` survival + hot recovery on broken `dinou.config.mjs` syntax errors.
+  - Verified React 19 `<head>` hoisting (`<title>` and `<meta name="description">`) across SSR, soft SPA navigation (`A -> B -> error.tsx -> Back`), zero duplicate tags, and intact `<script type="importmap">` in Chromium, Firefox, and WebKit (`src/t-z-head-hoist/*`, `e2e/example.spec.ts` `Check #Z15`, 3/3 PASS).
+  - Verified zero regressions across `tests/unit/optimizations-hot-path.test.mjs` (8/8 PASS) and `scripts/verify-public-static-assets-ci.mjs` (7/7 sections PASS).
+
 #### Cross-OS Compiled Binaries, Embedded VFS Integrity & Deno KV Large-Payload Seeding (`Stage 4 / Check #Z14`)
 - **Fixed nested `/src/` lookup disambiguation in embedded VFS (`dinou/core/vfs.js`)**:
   - Updated `lookupVfs()` to resolve paths under `getRuntimeSrcRootNorm()` relative to the exact runtime `src/` root before falling back to generic `/src` / `lastIndexOf("/src")` matching. Previously, when a compiled binary ran from a working directory whose own path contained `/src/`, a nonexistent nested path like `<cwd>/src/missing/src/page.tsx` could falsely match root `src/page.tsx`.

@@ -798,8 +798,10 @@ import {
   MemoryStorage,
 } from "${dinouDirSlash}/core/storage-adapter.js";
 import {
+  computeStaticEtag,
   getStaticContentType,
   getStaticCacheControl,
+  isIfNoneMatchFresh,
   normalizePublicRequestPath,
   parseHttpByteRange,
   resolveConfinedStaticFile,
@@ -866,6 +868,18 @@ export async function fetch(req) {
           if (stat.isFile()) {
             const contentType = getStaticContentType(cleanPath);
             const cacheControl = getStaticCacheControl(cleanPath);
+            const etag = computeStaticEtag(stat);
+            const ifNoneMatch = req.headers.get("if-none-match");
+            if (etag && ifNoneMatch && isIfNoneMatchFresh(ifNoneMatch, etag)) {
+              return new Response(null, {
+                status: 304,
+                headers: {
+                  etag,
+                  "cache-control": cacheControl,
+                },
+              });
+            }
+
             const rangeHeader = req.method === "GET" ? req.headers.get("range") : null;
             const range = rangeHeader ? parseHttpByteRange(rangeHeader, stat.size) : null;
 
@@ -890,6 +904,7 @@ export async function fetch(req) {
                   "content-range": range.contentRange,
                   "accept-ranges": "bytes",
                   "cache-control": cacheControl,
+                  ...(etag ? { etag } : {}),
                 },
               });
             }
@@ -902,6 +917,7 @@ export async function fetch(req) {
                 "content-length": String(stat.size),
                 "accept-ranges": "bytes",
                 "cache-control": cacheControl,
+                ...(etag ? { etag } : {}),
               },
             });
           }

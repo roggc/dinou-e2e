@@ -25645,4 +25645,89 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       expect(pageErrors).toEqual([]);
     });
   });
+
+  test.describe("🌐 Series Z — Phase 3 — Stage 5 (Check #Z15): React 19 <head> Hoisting Across SSR, Soft SPA Navigation, Error Boundaries & History Back", () => {
+    test("1. Hoisted <title> & <meta name='description'> update cleanly without duplicate tags or broken importmap across A -> B -> error.tsx -> Back (/t-z-head-hoist)", async ({
+      page,
+    }) => {
+      const pageErrors: string[] = [];
+      const consoleErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+
+      // 1. Cold SSR on /t-z-head-hoist/a
+      await page.goto("/t-z-head-hoist/a", { waitUntil: "networkidle" });
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        state: "attached",
+        timeout: 15000,
+      });
+      await expect(page.locator("#z15-page-a")).toBeVisible();
+      await expect(page).toHaveTitle("Z15 Page A");
+
+      const metaStateA = await page.evaluate(() => ({
+        descriptions: Array.from(document.head.querySelectorAll('meta[name="description"]')).map(
+          (m) => m.getAttribute("content")
+        ),
+        importmapCount: document.head.querySelectorAll('script[type="importmap"]').length,
+      }));
+      expect(metaStateA.descriptions).toEqual(["Z15 Description A"]);
+      expect(metaStateA.importmapCount).toBeLessThanOrEqual(1);
+
+      // 2. Soft SPA navigate to /t-z-head-hoist/b
+      await page.click("#z15-link-b");
+      await expect(page.locator("#z15-page-b")).toBeVisible({ timeout: 10000 });
+      await expect(page).toHaveTitle("Z15 Page B");
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Array.from(document.head.querySelectorAll('meta[name="description"]')).map((m) =>
+              m.getAttribute("content")
+            )
+          )
+        )
+        .toEqual(["Z15 Description B"]);
+
+      // 3. Soft SPA navigate into error.tsx boundary & recover via history.back()
+      if (!process.env.IS_STATIC_EXPORT) {
+        await page.click("#z15-link-crash");
+        await expect(page.locator("#z15-error-boundary")).toBeVisible({ timeout: 10000 });
+        await expect(page).toHaveTitle("Z15 Error Boundary");
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              Array.from(document.head.querySelectorAll('meta[name="description"]')).map((m) =>
+                m.getAttribute("content")
+              )
+            )
+          )
+          .toEqual(["Z15 Error Description"]);
+
+        await page.goBack();
+        await expect(page.locator("#z15-page-b")).toBeVisible({ timeout: 10000 });
+        await expect(page).toHaveTitle("Z15 Page B");
+      }
+
+      // 4. Back to /t-z-head-hoist/a
+      await page.goBack();
+      await expect(page.locator("#z15-page-a")).toBeVisible({ timeout: 10000 });
+      await expect(page).toHaveTitle("Z15 Page A");
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Array.from(document.head.querySelectorAll('meta[name="description"]')).map((m) =>
+              m.getAttribute("content")
+            )
+          )
+        )
+        .toEqual(["Z15 Description A"]);
+
+      const hydrationErrors = consoleErrors.filter((e) =>
+        /hydrat|418|419|422|423|425/i.test(e)
+      );
+      expect(hydrationErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  });
 });
