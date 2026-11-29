@@ -15,9 +15,11 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 const REPO_ROOT = process.cwd();
-const DINOU_ROOT = fs.existsSync(path.join(REPO_ROOT, "dinou", "core", "client.jsx"))
-  ? path.join(REPO_ROOT, "dinou")
-  : path.join(REPO_ROOT, "node_modules", "dinou");
+const DINOU_ROOT = fs.existsSync(path.resolve(REPO_ROOT, "dinou", "cli.js"))
+  ? path.resolve(REPO_ROOT, "dinou")
+  : fs.existsSync(path.resolve(REPO_ROOT, "node_modules", "dinou", "dinou", "cli.js"))
+    ? path.resolve(REPO_ROOT, "node_modules", "dinou", "dinou")
+    : path.resolve(REPO_ROOT, "node_modules", "dinou");
 const TSC_BIN = path.join(REPO_ROOT, "node_modules", "typescript", "bin", "tsc");
 
 test("1. [#Z7] Client router UX parity across client.jsx, client-webpack.jsx, link.jsx & slot.js", () => {

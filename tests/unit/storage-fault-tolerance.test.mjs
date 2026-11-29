@@ -20,9 +20,11 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const REPO_ROOT = process.cwd();
-const DINOU_ROOT = fs.existsSync(path.join(REPO_ROOT, "dinou", "cli.js"))
-  ? path.join(REPO_ROOT, "dinou")
-  : path.join(REPO_ROOT, "node_modules", "dinou");
+const DINOU_ROOT = fs.existsSync(path.resolve(REPO_ROOT, "dinou", "cli.js"))
+  ? path.resolve(REPO_ROOT, "dinou")
+  : fs.existsSync(path.resolve(REPO_ROOT, "node_modules", "dinou", "dinou", "cli.js"))
+    ? path.resolve(REPO_ROOT, "node_modules", "dinou", "dinou")
+    : path.resolve(REPO_ROOT, "node_modules", "dinou");
 const CLI_PATH = path.join(DINOU_ROOT, "cli.js");
 const TSC_BIN = path.join(REPO_ROOT, "node_modules", "typescript", "bin", "tsc");
 const SWC_CACHE_DIR = path.join(REPO_ROOT, ".dinou", ".swc-cache");
