@@ -105,7 +105,7 @@ function addWildcardExportCandidates(depDir, expPattern, candidateFiles) {
 }
 
 function computeDepsCacheSignature(projectRoot) {
-  const parts = ["v2"];
+  const parts = ["v3"];
   for (const name of LOCKFILE_CANDIDATES) {
     const filePath = path.resolve(projectRoot, name);
     try {
@@ -116,6 +116,11 @@ function computeDepsCacheSignature(projectRoot) {
     } catch (e) {}
   }
   return parts.length > 1 ? parts.join("|") : null;
+}
+
+function isDinouInternalModulePath(filePath) {
+  const norm = String(filePath || "").replace(/\\/g, "/");
+  return /(?:^|\/)node_modules\/dinou(?:\/|$)/.test(norm);
 }
 
 function scanDependencyForClientComponents(depDir, clientFiles, useClientRegex) {
@@ -198,7 +203,9 @@ function scanProjectDependenciesForClientComponents(projectRoot, clientFiles, us
           }
           if (allExist) {
             for (const f of cache.clientFiles) {
-              clientFiles.add(path.resolve(f));
+              if (!isDinouInternalModulePath(f)) {
+                clientFiles.add(path.resolve(f));
+              }
             }
             return;
           }
@@ -206,28 +213,33 @@ function scanProjectDependenciesForClientComponents(projectRoot, clientFiles, us
       } catch (e) {}
     }
 
+    const discoveredSet = new Set();
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
     const deps = Object.keys(pkg.dependencies || {});
     for (const dep of deps) {
       if (dep === "react" || dep === "react-dom" || dep === "dinou") continue;
       const depDir = path.resolve(projectRoot, "node_modules", dep);
       if (fs.existsSync(depDir)) {
-        scanDependencyForClientComponents(depDir, clientFiles, useClientRegex);
+        scanDependencyForClientComponents(depDir, discoveredSet, useClientRegex);
       }
     }
 
-    // Save discovered files to cache
+    const discovered = [];
+    for (const f of discoveredSet) {
+      if (isDinouInternalModulePath(f)) continue;
+      const resolved = path.resolve(f);
+      clientFiles.add(resolved);
+      const norm = resolved.replace(/\\/g, "/");
+      if (norm.includes("/node_modules/")) {
+        discovered.push(resolved);
+      }
+    }
+
+    // Save ONLY newly discovered third-party dependency files (never caller's pre-populated entries)
     if (signature) {
       try {
         if (!fs.existsSync(cacheDir)) {
           fs.mkdirSync(cacheDir, { recursive: true });
-        }
-        const discovered = [];
-        for (const f of clientFiles) {
-          const norm = f.replace(/\\/g, "/");
-          if (norm.includes("/node_modules/")) {
-            discovered.push(f);
-          }
         }
         fs.writeFileSync(cacheFile, JSON.stringify({ signature, clientFiles: discovered }), "utf8");
       } catch (e) {}
@@ -258,7 +270,9 @@ async function scanProjectDependenciesForClientComponentsAsync(projectRoot, clie
           }
           if (allExist) {
             for (const f of cache.clientFiles) {
-              clientFiles.add(path.resolve(f));
+              if (!isDinouInternalModulePath(f)) {
+                clientFiles.add(path.resolve(f));
+              }
             }
             return;
           }
@@ -266,29 +280,34 @@ async function scanProjectDependenciesForClientComponentsAsync(projectRoot, clie
       } catch (e) {}
     }
 
+    const discoveredSet = new Set();
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
     const deps = Object.keys(pkg.dependencies || {});
     for (const dep of deps) {
       if (dep === "react" || dep === "react-dom" || dep === "dinou") continue;
       const depDir = path.resolve(projectRoot, "node_modules", dep);
       if (fs.existsSync(depDir)) {
-        scanDependencyForClientComponents(depDir, clientFiles, useClientRegex);
+        scanDependencyForClientComponents(depDir, discoveredSet, useClientRegex);
         await new Promise((resolve) => setImmediate(resolve));
       }
     }
 
-    // Save discovered files to cache
+    const discovered = [];
+    for (const f of discoveredSet) {
+      if (isDinouInternalModulePath(f)) continue;
+      const resolved = path.resolve(f);
+      clientFiles.add(resolved);
+      const norm = resolved.replace(/\\/g, "/");
+      if (norm.includes("/node_modules/")) {
+        discovered.push(resolved);
+      }
+    }
+
+    // Save ONLY newly discovered third-party dependency files (never caller's pre-populated entries)
     if (signature) {
       try {
         if (!fs.existsSync(cacheDir)) {
           fs.mkdirSync(cacheDir, { recursive: true });
-        }
-        const discovered = [];
-        for (const f of clientFiles) {
-          const norm = f.replace(/\\/g, "/");
-          if (norm.includes("/node_modules/")) {
-            discovered.push(f);
-          }
         }
         fs.writeFileSync(cacheFile, JSON.stringify({ signature, clientFiles: discovered }), "utf8");
       } catch (e) {}

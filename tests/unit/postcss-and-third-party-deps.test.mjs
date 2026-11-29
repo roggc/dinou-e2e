@@ -23,6 +23,9 @@ const DINOU_ROOT = fs.existsSync(path.resolve(REPO_ROOT, "dinou", "cli.js"))
 const CLI_PATH = path.join(DINOU_ROOT, "cli.js");
 const SWC_CACHE_DIR = path.join(REPO_ROOT, ".dinou", ".swc-cache");
 fs.mkdirSync(SWC_CACHE_DIR, { recursive: true });
+if (!process.env.SWC_NATIVE_BINDING_CACHE) {
+  process.env.SWC_NATIVE_BINDING_CACHE = SWC_CACHE_DIR;
+}
 
 const scanMod = await import(
   pathToFileURL(path.join(DINOU_ROOT, "core/scan-dependency-components.js")).href
@@ -33,6 +36,9 @@ const {
 } = scanMod;
 const { useClientRegex } = await import(
   pathToFileURL(path.join(DINOU_ROOT, "constants.js")).href
+);
+const { getMirrorPath } = await import(
+  pathToFileURL(path.join(DINOU_ROOT, "esbuild/helpers-esbuild/swc-disk-cache.js")).href
 );
 
 function createTempDir(prefix) {
@@ -791,6 +797,122 @@ test("3. [#Z13] Unvendorized (-u) PostCSS + Tailwind v4 hoisting + nested url() 
       .replace(/\\/g, "/");
     assert.ok(manifestRaw.includes("@acme/ui-esm/dist/index.mjs"));
     assert.ok(manifestRaw.includes("wildcard-ui/components/badge.js"));
+  } finally {
+    removeDirSafe(tmpApp);
+  }
+});
+
+test("4. [#Z13] Pre-populated clientFiles never poison deps-client-cache.json with node_modules/dinou/* and getMirrorPath never redirects node_modules/ into .dinou/swc/", async () => {
+  const tmpApp = createTempDir("tmp-z13-dev-cache-");
+  try {
+    stageSyntheticThirdPartyClientPackages(tmpApp);
+    // Simulate ejected/linked node_modules/dinou/core/{slot.js,link.jsx,client-redirect.jsx}
+    const dinouCoreDir = path.join(tmpApp, "node_modules/dinou/core");
+    fs.mkdirSync(dinouCoreDir, { recursive: true });
+    const fakeSlot = path.join(dinouCoreDir, "slot.js");
+    const fakeLink = path.join(dinouCoreDir, "link.jsx");
+    const fakeRedirect = path.join(dinouCoreDir, "client-redirect.jsx");
+    fs.writeFileSync(fakeSlot, `"use client";\nexport function Slot() { return null; }\n`);
+    fs.writeFileSync(fakeLink, `"use client";\nexport function Link() { return null; }\n`);
+    fs.writeFileSync(fakeRedirect, `"use client";\nexport function ClientRedirect() { return null; }\n`);
+
+    fs.writeFileSync(
+      path.join(tmpApp, "package.json"),
+      JSON.stringify(
+        {
+          name: "z13-dev-cache-app",
+          type: "module",
+          dependencies: {
+            dinou: "file:./dinou",
+            react: "^19.3.0",
+            "react-dom": "^19.3.0",
+            "@acme/ui-esm": "1.0.0",
+          },
+        },
+        null,
+        2
+      )
+    );
+
+    // 1. Mimic dinou/node/dev.js: caller pre-populates clientFiles with dinou's core files before calling scanner
+    const prePopulated = new Set([
+      path.resolve(fakeSlot),
+      path.resolve(fakeLink),
+      path.resolve(fakeRedirect),
+    ]);
+    await scanProjectDependenciesForClientComponentsAsync(tmpApp, prePopulated, useClientRegex);
+
+    const cacheFile = path.join(tmpApp, ".dinou/deps-client-cache.json");
+    assert.ok(fs.existsSync(cacheFile), "Expected .dinou/deps-client-cache.json to be created");
+    const cacheData = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    const cachedNorm = (cacheData.clientFiles || []).map((p) => p.replace(/\\/g, "/"));
+    assert.ok(
+      cachedNorm.some((p) => p.endsWith("node_modules/@acme/ui-esm/dist/index.mjs")),
+      `Expected third-party @acme/ui-esm in cache, got: ${cachedNorm.join(", ")}`
+    );
+    assert.equal(
+      cachedNorm.some((p) => p.includes("/node_modules/dinou/")),
+      false,
+      `Cache MUST NOT be poisoned with node_modules/dinou/* entries, got: ${cachedNorm.join(", ")}`
+    );
+
+    // 2. Subsequent caller (like getEsbuildEntries) reading cache must NOT receive node_modules/dinou/*
+    const secondCallerSet = new Set();
+    await scanProjectDependenciesForClientComponentsAsync(tmpApp, secondCallerSet, useClientRegex);
+    const secondNorm = Array.from(secondCallerSet).map((p) => p.replace(/\\/g, "/"));
+    assert.equal(
+      secondNorm.some((p) => p.includes("/node_modules/dinou/")),
+      false,
+      `Subsequent scanner call leaked node_modules/dinou/*: ${secondNorm.join(", ")}`
+    );
+
+    // 3. Same guarantee for sync scanner
+    fs.rmSync(cacheFile, { force: true });
+    const syncPrePopulated = new Set([
+      path.resolve(fakeSlot),
+      path.resolve(fakeLink),
+      path.resolve(fakeRedirect),
+    ]);
+    scanProjectDependenciesForClientComponents(tmpApp, syncPrePopulated, useClientRegex);
+    const syncCacheData = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    const syncCachedNorm = (syncCacheData.clientFiles || []).map((p) => p.replace(/\\/g, "/"));
+    assert.equal(
+      syncCachedNorm.some((p) => p.includes("/node_modules/dinou/")),
+      false,
+      `Sync scanner poisoned cache with node_modules/dinou/*: ${syncCachedNorm.join(", ")}`
+    );
+
+    // 4. getMirrorPath() MUST mirror src/ files to .dinou/swc/src/..., but NEVER redirect node_modules/ or .dinou/
+    const srcComponent = path.join(tmpApp, "src/Counter.tsx");
+    const srcMirror = getMirrorPath(srcComponent, tmpApp).replace(/\\/g, "/");
+    assert.ok(
+      srcMirror.endsWith("/.dinou/swc/src/Counter.js"),
+      `Expected src/Counter.tsx to mirror into .dinou/swc/src/Counter.js, got: ${srcMirror}`
+    );
+
+    const depEsm = path.join(tmpApp, "node_modules/@acme/ui-esm/dist/index.mjs");
+    const depEsmMirror = getMirrorPath(depEsm, tmpApp).replace(/\\/g, "/");
+    assert.equal(
+      depEsmMirror.includes("/.dinou/swc/"),
+      false,
+      `node_modules/ third-party component MUST NOT be redirected to .dinou/swc/, got: ${depEsmMirror}`
+    );
+    assert.equal(path.resolve(depEsmMirror), path.resolve(depEsm));
+
+    const linkMirror = getMirrorPath(fakeLink, tmpApp).replace(/\\/g, "/");
+    assert.equal(
+      linkMirror.includes("/.dinou/swc/"),
+      false,
+      `node_modules/dinou/core/link.jsx MUST NOT be redirected to .dinou/swc/, got: ${linkMirror}`
+    );
+
+    const internalOut = path.join(tmpApp, ".dinou/public/main.js");
+    const internalMirror = getMirrorPath(internalOut, tmpApp).replace(/\\/g, "/");
+    assert.equal(
+      internalMirror.includes("/.dinou/swc/"),
+      false,
+      `.dinou/ output path MUST NOT be redirected to .dinou/swc/, got: ${internalMirror}`
+    );
   } finally {
     removeDirSafe(tmpApp);
   }
