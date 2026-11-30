@@ -6,7 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [10.0.10] - Unreleased
+## [10.0.10] - Unreleased *(or `10.1.0` if bumped for CSP Nonce feature)*
+
+### Added
+
+- **Per-request strict CSP `nonce` propagation across Cached SSG/ISR/PPR Shells & Streaming SSR (`dinou/core/csp-nonce.js`, `dinou/core/handler.js`, `dinou/core/request-context.js`, `dinou/core/edge-ssr.js`)**:
+  - Added a universal, zero-dependency, edge-safe streaming HTML `<script>` nonce stamper (`dinou/core/csp-nonce.js`) wired at the single exit point `handleRequest()` in `dinou/core/handler.js` (zero overhead `if (!nonce) return response` fast-path when CSP nonces are not used).
+  - Automatically resolves per-request nonces with strict validation (`sanitizeCspNonce`) in priority order: explicit `rootContext.cspNonce` → `'nonce-...'` extracted from `Content-Security-Policy` / `Content-Security-Policy-Report-Only` following W3C CSP3 fallback order (`script-src-elem` → `script-src` → `default-src`) → incoming `x-nonce` request header, and exposes `getContext().cspNonce` to Server Components and PPR dynamic holes without breaking `inFlightGenerations` stampede coalescing (`"cspNonce"` added to `RESERVED_CTX_KEYS` and explicitly propagated in `copyCustomContextProperties()`).
+  - Stamps `nonce="..."` on every opening `<script ...>` tag (React bootstrap modules, `<script type="importmap">`, inline RSC `__DINOU_RSC_P__`/`__DINOU_RSC_L__`, `__DINOU_PPR_RESUME__`, PPR dynamic hole injection scripts, `document.cookie` scripts) via a chunk-safe streaming state machine (`TEXT` / `COMMENT` / `SCRIPT_OPEN_TAG` / `SCRIPT_BODY`) **strictly at HTTP response delivery time** (deleting stale `Content-Length` and skipping SSG/cache writes). Cached SSG/ISR/PPR shells in `.dinou/dist2` / Redis / KV remain 100% nonce-free and safely shareable across requests while every request receives its own unique cryptographic nonce across all runtimes (Node, Cloudflare Workers, Deno, Bun, Netlify).
+  - Also forwarded optional `options.nonce` to React 19 `renderToReadableStream()` in `dinou/core/edge-ssr.js`.
+  - Verified via `dinou-benchmark` Check `#105` (two consecutive requests to cached PPR shell emit `nonce1 !== nonce2` with `9/9` scripts `100%` covered and cached shell seq `100` untouched; Dynamic SSR `10/10` scripts `100%` covered; real Chromium `0` `securitypolicyviolation` events across hydration, clicks, Server Action, soft-nav & SSR; 3 negative XSS vectors — parser-inserted `srcdoc` `<script>`, inline `onerror`, and `setTimeout(string)` — strictly blocked) plus regression checks `#11`, `#12`, `#72`, `#99`, `#101`, and `#104`.
 
 ### Fixed
 
