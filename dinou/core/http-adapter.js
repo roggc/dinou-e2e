@@ -6,10 +6,14 @@ import { Readable } from "node:stream";
 
 /**
  * Converts a Node.js IncomingMessage / Express Request into a standard Web Request.
- * @param {import('express').Request | import('http').IncomingMessage} req 
+ * When `res` (ServerResponse) is provided, wires `request.signal` to abort cleanly
+ * on premature client disconnect (SSE / long-lived streams / cancelled fetches)
+ * without leaking listeners across HTTP/1.1 keep-alive connections.
+ * @param {import('express').Request | import('http').IncomingMessage} req
+ * @param {import('express').Response | import('http').ServerResponse} [res]
  * @returns {Request}
  */
-function nodeToWebRequest(req) {
+function nodeToWebRequest(req, res) {
   const protocol = req.headers["x-forwarded-proto"] || (req.socket?.encrypted ? "https" : "http");
   const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost";
   const url = new URL(req.originalUrl || req.url || "/", `${protocol}://${host}`).href;
@@ -44,10 +48,57 @@ function nodeToWebRequest(req) {
     }
   }
 
+  let abortController = null;
+  const hasAbortSources = Boolean(
+    (req && typeof req.once === "function") ||
+      (res && typeof res.once === "function")
+  );
+  if (hasAbortSources && typeof AbortController === "function") {
+    abortController = new AbortController();
+    const removeListenerSafe = (emitter, event, fn) => {
+      if (!emitter) return;
+      if (typeof emitter.off === "function") {
+        emitter.off(event, fn);
+      } else if (typeof emitter.removeListener === "function") {
+        emitter.removeListener(event, fn);
+      }
+    };
+    const cleanup = () => {
+      removeListenerSafe(req, "aborted", onAbort);
+      removeListenerSafe(res, "close", onResClose);
+      removeListenerSafe(res, "finish", cleanup);
+    };
+    const onAbort = () => {
+      cleanup();
+      if (!abortController.signal.aborted) {
+        abortController.abort();
+      }
+    };
+    const onResClose = () => {
+      const abortedPrematurely = Boolean(res && !res.writableEnded);
+      cleanup();
+      if (abortedPrematurely && !abortController.signal.aborted) {
+        abortController.abort();
+      }
+    };
+    if (req?.aborted || (res && res.destroyed && !res.writableEnded)) {
+      abortController.abort();
+    } else {
+      if (req && typeof req.once === "function") {
+        req.once("aborted", onAbort);
+      }
+      if (res && typeof res.once === "function") {
+        res.once("close", onResClose);
+        res.once("finish", cleanup);
+      }
+    }
+  }
+
   const init = {
     method,
     headers,
     body: isBodyAllowed ? body : null,
+    ...(abortController ? { signal: abortController.signal } : {}),
   };
 
   // Node.js fetch / undici requires duplex: 'half' when streaming request bodies

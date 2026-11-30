@@ -2434,9 +2434,17 @@ async function handleRequestInner(request, platformContext = {}) {
       }
 
       if (isMultipart) {
-        const formData = await new Response(boundedBytes, {
-          headers: { "content-type": contentType },
-        }).formData();
+        let formData;
+        try {
+          formData = await new Response(boundedBytes, {
+            headers: { "content-type": contentType },
+          }).formData();
+        } catch (parseErr) {
+          return Response.json(
+            { error: "Invalid multipart form data" },
+            { status: 400 }
+          );
+        }
         id = formData.get("__dinou_func_id");
         const extraArgs = formData.get("__dinou_args");
         const formDataIndex = formData.get("__dinou_formData_index");
@@ -2475,10 +2483,14 @@ async function handleRequestInner(request, platformContext = {}) {
           return Response.json({ error: "Invalid JSON body" }, { status: 400 });
         }
         id = bodyJson?.id;
-        args =
-          bodyJson?.__dinou_codec === 1 && Array.isArray(bodyJson?.args)
-            ? decodeServerFunctionArgs(bodyJson.args)
-            : bodyJson?.args;
+        try {
+          args =
+            bodyJson?.__dinou_codec === 1 && Array.isArray(bodyJson?.args)
+              ? decodeServerFunctionArgs(bodyJson.args)
+              : bodyJson?.args;
+        } catch (decodeErr) {
+          return Response.json({ error: "Invalid request arguments" }, { status: 400 });
+        }
       }
 
       if (typeof id !== "string" || !Array.isArray(args)) {
@@ -2606,9 +2618,14 @@ async function handleRequestInner(request, platformContext = {}) {
           throw limitErr;
         }
 
-        const parsedFormData = await new Response(boundedFormBytes, {
-          headers: { "content-type": headersObj["content-type"] || progContentType },
-        }).formData();
+        let parsedFormData;
+        try {
+          parsedFormData = await new Response(boundedFormBytes, {
+            headers: { "content-type": headersObj["content-type"] || progContentType },
+          }).formData();
+        } catch (parseErr) {
+          return Response.json({ error: "Invalid form data" }, { status: 400 });
+        }
 
         const extracted = extractReactProgressiveFormAction(parsedFormData);
         if (extracted) {
