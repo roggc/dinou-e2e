@@ -1955,9 +1955,9 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       page,
     }) => {
       // 1. Configurar Intercepción de Red (La Magia 🪄)
-      // Interceptamos cualquier petición que contenga "____rsc_payload____"
-      await page.route(/.*____rsc_payload____.*/, async (route) => {
-        // Retrasamos la respuesta 500ms o 1s
+      // Interceptamos peticiones RSC segmentadas (____rsc_page____, ____rsc_layout____, etc.)
+      await page.route(/.*____rsc_(?:page|layout|payload)[^/]*____.*/, async (route) => {
+        // Retrasamos la respuesta 1 segundo para garantizar que global-loader sea observable
         await new Promise((resolve) => setTimeout(resolve, 1000));
         // Dejamos que la petición continúe al servidor real
         await route.continue();
