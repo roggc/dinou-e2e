@@ -396,8 +396,8 @@ test.describe("🔥 Series Z — Phase 1 — Stage 4 (Check #Z4): Real-Browser L
                   await page.getByTestId(buttonTestId).click({ timeout: 3000 });
                   await page.waitForTimeout(250);
                   return await page.getByTestId("z4-action-val").textContent();
-                } catch {
-                  return null;
+                } catch (err) {
+                  return `ERR: ${err instanceof Error ? err.message : String(err)}`;
                 }
               },
               { timeout: 30000, intervals: [300, 500, 800] }

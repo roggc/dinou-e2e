@@ -961,3 +961,111 @@ assert.equal(progRes.headers.get("location"), "/");
     }
   }
 });
+
+test("3. [#Z3] Esbuild serverFunctionsPlugin regenerates proxyCode when onEnd observes a new 'use server' export before onLoad (Linux/macOS sfCache race)", async () => {
+  const { default: serverFunctionsPlugin } = await import(
+    pathToFileURL(
+      path.join(DINOU_ROOT, "esbuild/plugins-esbuild/server-functions-plugin.js")
+    ).href
+  );
+
+  const tmpApp = createFixtureDir("tmp-z3-sf-plugin-cache-");
+  const prevCwd = process.cwd();
+  const prevDinouDev = process.env.DINOU_DEV;
+  const prevWriteToDisk = process.env.DINOU_WRITE_TO_DISK;
+  try {
+    fs.mkdirSync(path.join(tmpApp, "src"), { recursive: true });
+    const actionsPath = path.join(tmpApp, "src/hmr-actions.ts");
+    const normActionsPath =
+      process.platform === "win32"
+        ? path.resolve(actionsPath).replace(/\\/g, "/").replace(/^([A-Z]):/, (_, d) => d.toLowerCase() + ":")
+        : path.resolve(actionsPath);
+
+    fs.writeFileSync(
+      actionsPath,
+      `"use server";\nexport async function hmrAction() { return "v1"; }\n`,
+      "utf8"
+    );
+
+    process.chdir(tmpApp);
+    process.env.DINOU_DEV = "true";
+    process.env.DINOU_WRITE_TO_DISK = "false";
+
+    const plugin = serverFunctionsPlugin({
+      serverFiles: new Set([actionsPath]),
+    });
+
+    let onStartCb = null;
+    let onLoadCb = null;
+    let onEndCb = null;
+    plugin.setup({
+      onStart(cb) {
+        onStartCb = cb;
+      },
+      onLoad(_opts, cb) {
+        onLoadCb = cb;
+      },
+      onEnd(cb) {
+        onEndCb = cb;
+      },
+    });
+    assert.ok(onLoadCb && onEndCb, "Expected plugin to register onLoad and onEnd hooks");
+
+    // Cycle 1: Initial build populates sfCache with T1 exports (only hmrAction)
+    onStartCb?.();
+    const load1 = await onLoadCb({ path: normActionsPath });
+    assert.ok(load1?.contents?.includes("export const hmrAction ="));
+    assert.ok(!load1?.contents?.includes("hmrActionAdded"));
+    await onEndCb({ outputFiles: [] });
+
+    // Edit file on disk adding a brand-new export `hmrActionAdded` with strictly newer mtimeMs
+    const prevStat = fs.statSync(actionsPath);
+    fs.writeFileSync(
+      actionsPath,
+      `"use server";\nexport async function hmrAction() { return "v2"; }\nexport async function hmrActionAdded() { return "added-v2"; }\n`,
+      "utf8"
+    );
+    const nextTime = new Date(Math.max(Date.now(), prevStat.mtimeMs) + 2000);
+    fs.utimesSync(actionsPath, nextTime, nextTime);
+
+    // Cycle 2 (EXACT Linux/POSIX race): onEnd sees the new file BEFORE onLoad re-runs for T2
+    await onEndCb({ outputFiles: [] });
+    assert.deepEqual(
+      globalThis.__DINOU_RAW_SERVER_FUNCTIONS_MANIFEST__["src/hmr-actions.ts"],
+      ["hmrAction", "hmrActionAdded"]
+    );
+
+    // Subsequent rebuild runs onLoad on the updated file — MUST return fresh proxyCode WITH hmrActionAdded!
+    onStartCb?.();
+    const load2 = await onLoadCb({ path: normActionsPath });
+    assert.ok(
+      load2?.contents?.includes("export const hmrAction ="),
+      `Expected hmrAction in regenerated proxyCode, got:\n${load2?.contents}`
+    );
+    assert.ok(
+      load2?.contents?.includes("export const hmrActionAdded ="),
+      `Expected hmrActionAdded in regenerated proxyCode after onEnd cache update (stale proxyCode bug!), got:\n${load2?.contents}`
+    );
+
+    // Same-mtime / different-size safeguard: rewrite with a third export but preserve exact mtimeMs
+    const statBeforeSameMtime = fs.statSync(actionsPath);
+    fs.writeFileSync(
+      actionsPath,
+      `"use server";\nexport async function hmrAction() { return "v3"; }\nexport async function hmrActionAdded() { return "added-v3"; }\nexport async function hmrActionThird() { return "third-v3"; }\n`,
+      "utf8"
+    );
+    fs.utimesSync(actionsPath, statBeforeSameMtime.atime, statBeforeSameMtime.mtime);
+    const load3 = await onLoadCb({ path: actionsPath });
+    assert.ok(
+      load3?.contents?.includes("export const hmrActionThird ="),
+      `Expected size change with same mtimeMs to invalidate sfCache, got:\n${load3?.contents}`
+    );
+  } finally {
+    process.chdir(prevCwd);
+    if (prevDinouDev === undefined) delete process.env.DINOU_DEV;
+    else process.env.DINOU_DEV = prevDinouDev;
+    if (prevWriteToDisk === undefined) delete process.env.DINOU_WRITE_TO_DISK;
+    else process.env.DINOU_WRITE_TO_DISK = prevWriteToDisk;
+    removeDirSafe(tmpApp);
+  }
+});
