@@ -124,6 +124,18 @@ export interface RequestContextStore {
   ctx?: any;
 
   /**
+   * Per-request Content-Security-Policy (CSP) script nonce.
+   * Automatically resolved by Dinou from (in priority order):
+   * 1. Explicit assignment in `plugin.onRequest` (`context.cspNonce = nonce`)
+   * 2. `'nonce-...'` extracted from the `Content-Security-Policy` (or `-Report-Only`) response header
+   * 3. Incoming `x-nonce` request header (e.g. from a reverse proxy or CDN)
+   *
+   * When present on an HTML response, Dinou stamps `nonce="..."` onto all `<script>` tags
+   * at HTTP delivery time (keeping cached SSG/ISR/PPR shells nonce-free in storage).
+   */
+  cspNonce?: string;
+
+  /**
    * Any custom properties attached to context by plugins (e.g., context.user, context.auth).
    */
   [key: string]: any;
