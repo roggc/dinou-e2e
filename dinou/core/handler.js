@@ -256,12 +256,11 @@ async function readRequestBodyWithLimit(request, maxBytes) {
       if (value) {
         total += value.byteLength;
         if (total > maxBytes) {
-          try {
-            const cancelPromise = reader.cancel();
-            if (cancelPromise && typeof cancelPromise.catch === "function") {
-              cancelPromise.catch(() => {});
-            }
-          } catch (_) {}
+          // Do not call `reader.cancel()` here: on Node.js 24 bundled undici,
+          // cancelling a FormData-backed Request.body mid-stream triggers an
+          // uncaught `ERR_INVALID_STATE: ReadableStream is already closed` in
+          // undici's background pull(). Connection teardown is handled cleanly
+          // via `Connection: close` on 413 responses and in `http-adapter.js`.
           const err = new Error("Payload Too Large");
           err.$$dinouPayloadTooLarge = true;
           throw err;
@@ -337,10 +336,25 @@ function formatRscDoneScript(kind) {
   return `<script>self.${doneName}=true;if(self.${closeFn})self.${closeFn}();</script>`;
 }
 
-function injectInlineRscIntoHtmlString(fullHtml, layoutRscText, pageRscText, hasLayout) {
+function injectInlineRscIntoHtmlString(fullHtml, layoutRscText, pageRscText, hasLayout, cacheMeta = null) {
   if (!fullHtml || !pageRscText || (hasLayout && !layoutRscText)) return fullHtml;
+  let cacheMetaScript = "";
+  if (cacheMeta && typeof cacheMeta === "object") {
+    if (cacheMeta.pageCacheMode) {
+      cacheMetaScript += `window.__DINOU_PAGE_CACHE_MODE__=${JSON.stringify(cacheMeta.pageCacheMode)};`;
+    }
+    if (cacheMeta.layoutCacheMode) {
+      cacheMetaScript += `window.__DINOU_LAYOUT_CACHE_MODE__=${JSON.stringify(cacheMeta.layoutCacheMode)};`;
+    }
+    if (cacheMeta.pageRevalidate !== undefined) {
+      cacheMetaScript += `window.__DINOU_PAGE_REVALIDATE__=${cacheMeta.pageRevalidate === null ? "null" : Number(cacheMeta.pageRevalidate)};`;
+    }
+    if (cacheMeta.layoutRevalidate !== undefined) {
+      cacheMetaScript += `window.__DINOU_LAYOUT_REVALIDATE__=${cacheMeta.layoutRevalidate === null ? "null" : Number(cacheMeta.layoutRevalidate)};`;
+    }
+  }
   let inlineScripts =
-    "<script>window.__DINOU_INLINE_RSC__=true;window.__DINOU_RSC_P__=window.__DINOU_RSC_P__||[];window.__DINOU_RSC_L__=window.__DINOU_RSC_L__||[];</script>";
+    `<script>window.__DINOU_INLINE_RSC__=true;${cacheMetaScript}window.__DINOU_RSC_P__=window.__DINOU_RSC_P__||[];window.__DINOU_RSC_L__=window.__DINOU_RSC_L__||[];</script>`;
   if (hasLayout && layoutRscText) {
     inlineScripts += formatRscPushScript("L", layoutRscText) + formatRscDoneScript("L");
   }
@@ -7005,7 +7019,21 @@ async function handleRequestInner(request, platformContext = {}) {
                         fullHtml,
                         layoutRscText,
                         pageRscText,
-                        hasLayoutSeg
+                        hasLayoutSeg,
+                        {
+                          pageCacheMode: "static",
+                          layoutCacheMode: hasDynamicLayoutConfig ? "dynamic" : "static",
+                          pageRevalidate:
+                            typeof revalidate === "number" && revalidate >= 1
+                              ? revalidate
+                              : null,
+                          layoutRevalidate:
+                            !hasDynamicLayoutConfig &&
+                            typeof layoutMinRevalidate === "number" &&
+                            layoutMinRevalidate >= 1
+                              ? layoutMinRevalidate
+                              : null,
+                        }
                       );
                     }
                   }
@@ -7052,11 +7080,36 @@ async function handleRequestInner(request, platformContext = {}) {
                       new Response(pageStream).text(),
                     ]);
                     if (pageRscText && (!hasLayoutSeg || layoutRscText)) {
+                      const isBailoutPageDynamic = Boolean(
+                        pageDynamicStateRef.value ||
+                          isDynamicConfig ||
+                          !hasDynamicLayoutConfig
+                      );
+                      const isBailoutLayoutDynamic = Boolean(
+                        hasDynamicLayoutConfig ||
+                          (dynamicState.value && !pageDynamicStateRef.value)
+                      );
                       fullHtml = injectInlineRscIntoHtmlString(
                         fullHtml,
                         layoutRscText,
                         pageRscText,
-                        hasLayoutSeg
+                        hasLayoutSeg,
+                        {
+                          pageCacheMode: isBailoutPageDynamic ? "dynamic" : "static",
+                          layoutCacheMode: isBailoutLayoutDynamic ? "dynamic" : "static",
+                          pageRevalidate:
+                            !isBailoutPageDynamic &&
+                            typeof revalidate === "number" &&
+                            revalidate >= 1
+                              ? revalidate
+                              : null,
+                          layoutRevalidate:
+                            !isBailoutLayoutDynamic &&
+                            typeof layoutMinRevalidate === "number" &&
+                            layoutMinRevalidate >= 1
+                              ? layoutMinRevalidate
+                              : null,
+                        }
                       );
                     }
                   } catch (e) {}

@@ -1,3 +1,1 @@
-export function revalidate() {
-  return 0;
-}
+export const revalidate = 3600;

@@ -3670,8 +3670,13 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page).toHaveURL("/t-spa-fresh");
       await expect(page.locator("#link-cached")).toBeVisible();
 
-      // 3. Navegación CACHEADA (Link normal)
-      // Al volver a random, debería mostrar el MISMO valor (cache hit)
+      // 2b. Revalidar la ruta estática (revalidate = 3600) out-of-band en servidor
+      // (sin cabeceras X-Dinou-Revalidated hacia esta pestaña) para que el servidor ya tenga V2
+      const revalRes = await page.request.get("/t-spa-fresh/reval");
+      expect(revalRes.ok()).toBe(true);
+
+      // 3. Navegación CACHEADA (Link normal sobre ruta estática dentro de su ventana TTL)
+      // Al volver a random, debería mostrar el MISMO valor (cache hit en client pageCache)
       await page.click("#link-cached");
       await expect(page.locator("#rnd-val")).toHaveText(firstValue);
 
@@ -23826,8 +23831,9 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         );
 
         // Now verify revalidate=0 non-PPR dynamic page (dyn-c -> static-b -> dyn-c):
-        // Normal <Link> preserves Dinou's client pageCache (<Link fresh> contract),
-        // while Server Function revalidatePage("/.../dyn-c") invalidates pageCache -> v2Dyn!
+        // Under Dinou 10.0.10 unified client router cache policy, dynamic routes
+        // (`X-Dinou-Cache-Mode: dynamic`) are marked volatile on forward <Link> navigation,
+        // so returning via normal <Link> (NO fresh prop and NO revalidatePage!) fetches fresh v2Dyn!
         const v1Dyn = base + 30;
         const v2Dyn = base + 31;
         await page.evaluate(
@@ -23840,26 +23846,24 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         await page.locator("#link-rc-static-b").click();
         await expect(page.locator("#rc-static-b-page")).toBeVisible();
 
-        // Mutate without revalidating -> normal <Link> keeps cached v1Dyn (preserving <Link fresh> contract)
+        // Mutate out-of-band without revalidating -> normal forward <Link> fetches fresh v2Dyn!
         await page.evaluate(
           (patch) => (window as any).__CUBE_3D__.mutate(patch),
           { rcDynCSeq: v2Dyn }
         );
         await page.locator("#link-rc-dyn-c").click();
-        await expect(page.locator("#rc-dyn-c-seq")).toHaveText(String(v1Dyn));
+        await expect(page.locator("#rc-dyn-c-seq")).toHaveText(String(v2Dyn));
 
-        // Now invalidate via Server Function revalidatePage -> normal <Link> fetches fresh v2Dyn!
+        // History Back -> Forward (`popstate`) restores cleanly from cache without errors
+        const v3Dyn = base + 32;
         await page.locator("#link-rc-static-b").click();
         await expect(page.locator("#rc-static-b-page")).toBeVisible();
         await page.evaluate(
-          ({ target, patch }) =>
-            (window as any).__RC_ACTIONS__.mutateAndRevalPage(target, patch),
-          {
-            target: "/t-3d-cube/router-coherence/dyn-c",
-            patch: { rcDynCSeq: v2Dyn },
-          }
+          (patch) => (window as any).__CUBE_3D__.mutate(patch),
+          { rcDynCSeq: v3Dyn }
         );
-        await page.locator("#link-rc-dyn-c").click();
+        await page.goBack();
+        await expect(page).toHaveURL(/\/t-3d-cube\/router-coherence\/dyn-c/);
         await expect(page.locator("#rc-dyn-c-seq")).toHaveText(String(v2Dyn));
 
         expect(hydrationErrors).toEqual([]);
@@ -25722,6 +25726,174 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           )
         )
         .toEqual(["Z15 Description A"]);
+
+      const hydrationErrors = consoleErrors.filter((e) =>
+        /hydrat|418|419|422|423|425/i.test(e)
+      );
+      expect(hydrationErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    });
+  });
+
+  test.describe("🧭 Dinou v10.0.10 Unified Client Router Cache Policy (xx-dynamic-router-cache / Check #87)", () => {
+    test("1. Explicit revalidate=0, implicit dynamic bailout, initial SSR inline hydration, dynamic L2 layout re-entry, 1s client ISR TTL expiration, static <Link> vs <Link fresh> & popstate Back (/t-v1010-router-cache)", async ({
+      page,
+    }) => {
+      test.setTimeout(90000);
+      test.skip(
+        !isProd || Boolean(process.env.IS_STATIC_EXPORT),
+        "Unified client router ISR TTL & dynamic cache-policy test requires production server mode"
+      );
+
+      const consoleErrors: string[] = [];
+      const pageErrors: string[] = [];
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
+      // Verify X-Dinou-Cache-Mode & X-Dinou-Revalidate wire headers first
+      const staticRscRes = await page.request.get(
+        "/____rsc_page____/t-v1010-router-cache/static-b"
+      );
+      expect(staticRscRes.status()).toBe(200);
+      expect(staticRscRes.headers()["x-dinou-cache-mode"]).toBe("static");
+      expect(staticRscRes.headers()["x-dinou-revalidate"]).toBe("3600");
+
+      const dynRscRes = await page.request.get(
+        "/____rsc_page____/t-v1010-router-cache/dyn-explicit"
+      );
+      expect(dynRscRes.status()).toBe(200);
+      expect(dynRscRes.headers()["x-dinou-cache-mode"]).toBe("dynamic");
+      expect(dynRscRes.headers()["x-dinou-revalidate"]).toBeUndefined();
+
+      // 1. Explicit revalidate=0 forward <Link> re-visit (static-b -> dyn-explicit -> static-b -> dyn-explicit)
+      await page.goto("/t-v1010-router-cache/static-b", { waitUntil: "networkidle" });
+      await page.waitForSelector('body[data-hydrated="true"]', { state: "attached", timeout: 15000 });
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+
+      await page.click("#link-v1010-dyn-exp");
+      await expect(page.locator("#v1010-dyn-exp-page")).toBeVisible();
+      const dynExpV1 = (await page.locator("#v1010-dyn-exp-val").textContent())?.trim() || "";
+      expect(dynExpV1).toMatch(/^de-/);
+
+      await page.click("#link-v1010-static-b");
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+
+      await page.click("#link-v1010-dyn-exp");
+      await expect(page.locator("#v1010-dyn-exp-page")).toBeVisible();
+      await expect(page.locator("#v1010-dyn-exp-val")).not.toHaveText(dynExpV1);
+
+      // 2. Implicit dynamic bailout (cookies/headers without revalidate=0) forward <Link> re-visit
+      await page.click("#link-v1010-dyn-imp");
+      await expect(page.locator("#v1010-dyn-imp-page")).toBeVisible();
+      const dynImpV1 = (await page.locator("#v1010-dyn-imp-val").textContent())?.trim() || "";
+      expect(dynImpV1).toMatch(/^di-/);
+
+      await page.click("#link-v1010-static-b");
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+
+      await page.click("#link-v1010-dyn-imp");
+      await expect(page.locator("#v1010-dyn-imp-page")).toBeVisible();
+      await expect(page.locator("#v1010-dyn-imp-val")).not.toHaveText(dynImpV1);
+
+      // 3. Initial SSR inline hydration of dynamic route -> away -> normal <Link> back -> fresh!
+      //    PLUS popstate Back restores cleanly from cache!
+      await page.goto("/t-v1010-router-cache/dyn-explicit", { waitUntil: "networkidle" });
+      await page.waitForSelector('body[data-hydrated="true"]', { state: "attached", timeout: 15000 });
+      const dynSsrV1 = (await page.locator("#v1010-dyn-exp-val").textContent())?.trim() || "";
+      expect(dynSsrV1).toMatch(/^de-/);
+
+      await page.click("#link-v1010-static-b");
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+
+      await page.click("#link-v1010-dyn-exp");
+      await expect(page.locator("#v1010-dyn-exp-page")).toBeVisible();
+      await expect(page.locator("#v1010-dyn-exp-val")).not.toHaveText(dynSsrV1);
+      const dynAfterSsrV2 = (await page.locator("#v1010-dyn-exp-val").textContent())?.trim() || "";
+
+      await page.click("#link-v1010-static-b");
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(/\/t-v1010-router-cache\/dyn-explicit/);
+      await expect(page.locator("#v1010-dyn-exp-val")).toHaveText(dynAfterSsrV2);
+
+      // 4. Explicit revalidate=0 layout re-entry: sibling stays mounted, exiting & re-entering refreshes L2!
+      await page.click("#link-v1010-leaf-1");
+      await expect(page.locator("#v1010-leaf-1-page")).toBeVisible();
+      await expect(page.locator("#mount-v1010-dyn-l2")).not.toHaveText("ssr");
+      const l2Val1 = (await page.locator("#v1010-dyn-l2-val").textContent())?.trim() || "";
+      const l2Mount1 = (await page.locator("#mount-v1010-dyn-l2").textContent())?.trim() || "";
+      expect(l2Val1).toMatch(/^l2-/);
+
+      // Navigate to sibling leaf-2 INSIDE dyn-sub -> L2 stays mounted with exact same value & mountId
+      await page.click("#link-v1010-leaf-2");
+      await expect(page.locator("#v1010-leaf-2-page")).toBeVisible();
+      await expect(page.locator("#v1010-dyn-l2-val")).toHaveText(l2Val1);
+      await expect(page.locator("#mount-v1010-dyn-l2")).toHaveText(l2Mount1);
+
+      // Exit dyn-sub to static-b, then re-enter dyn-sub/leaf-1 -> dynamic L2 refreshes!
+      await page.click("#link-v1010-static-b");
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+
+      await page.click("#link-v1010-leaf-1");
+      await expect(page.locator("#v1010-leaf-1-page")).toBeVisible();
+      await expect(page.locator("#v1010-dyn-l2-val")).not.toHaveText(l2Val1);
+
+      // 5. Client-side static ISR TTL expiration (revalidate = 1s) via normal <Link> (NO fresh!)
+      await page.click("#link-v1010-ttl");
+      await expect(page.locator("#v1010-ttl-page")).toBeVisible();
+      const ttlV1 = (await page.locator("#v1010-ttl-val").textContent())?.trim() || "";
+      expect(ttlV1).toMatch(/^ttl-/);
+
+      await page.click("#link-v1010-static-b");
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+
+      // Out-of-band server revalidation (zero X-Dinou-Revalidated header to this tab) + wait > 1s client TTL
+      const revalTtlRes = await page.request.get("/t-v1010-router-cache/reval-ttl");
+      expect(revalTtlRes.ok()).toBe(true);
+      await page.waitForTimeout(1250);
+
+      await page.click("#link-v1010-ttl");
+      await expect(page.locator("#v1010-ttl-page")).toBeVisible();
+      await expect(page.locator("#v1010-ttl-val")).not.toHaveText(ttlV1);
+
+      // 6. Non-regression: Static revalidate=3600 serves cached V1 with 0 RSC requests on normal <Link>,
+      //    while <Link fresh> fetches fresh V2 within the 3600s window!
+      await page.click("#link-v1010-static-b");
+      await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+      const staticBV1 = (await page.locator("#v1010-static-b-val").textContent())?.trim() || "";
+      expect(staticBV1).toMatch(/^sb-/);
+
+      await page.click("#link-v1010-dyn-exp");
+      await expect(page.locator("#v1010-dyn-exp-page")).toBeVisible();
+
+      const revalStaticRes = await page.request.get("/t-v1010-router-cache/reval-static");
+      expect(revalStaticRes.ok()).toBe(true);
+
+      let staticBRscFetches = 0;
+      const countStaticFetches = (req: any) => {
+        if (req.url().includes("/____rsc_page____/t-v1010-router-cache/static-b")) {
+          staticBRscFetches++;
+        }
+      };
+      page.on("request", countStaticFetches);
+      try {
+        await page.click("#link-v1010-static-b");
+        await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+        await expect(page.locator("#v1010-static-b-val")).toHaveText(staticBV1);
+        expect(staticBRscFetches).toBe(0);
+
+        await page.click("#link-v1010-dyn-exp");
+        await expect(page.locator("#v1010-dyn-exp-page")).toBeVisible();
+
+        await page.click("#link-v1010-static-b-fresh");
+        await expect(page.locator("#v1010-static-b-page")).toBeVisible();
+        await expect(page.locator("#v1010-static-b-val")).not.toHaveText(staticBV1);
+        expect(staticBRscFetches).toBeGreaterThanOrEqual(1);
+      } finally {
+        page.off("request", countStaticFetches);
+      }
 
       const hydrationErrors = consoleErrors.filter((e) =>
         /hydrat|418|419|422|423|425/i.test(e)
