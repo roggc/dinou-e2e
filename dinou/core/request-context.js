@@ -151,6 +151,7 @@ const RESERVED_CTX_KEYS = new Set([
   "_redirectLocation",
   "_dinouUseIdCount",
   "_dinouTimedOutStorages",
+  "cspNonce",
 ]);
 
 const RESERVED_REQ_KEYS = new Set([
@@ -168,6 +169,9 @@ const RESERVED_REQ_KEYS = new Set([
 
 function copyCustomContextProperties(source, target) {
   if (!source || !target) return;
+  if (source.cspNonce !== undefined) {
+    target.cspNonce = source.cspNonce;
+  }
   for (const key of Object.keys(source)) {
     if (!RESERVED_CTX_KEYS.has(key)) {
       target[key] = source[key];

@@ -51,6 +51,10 @@ import {
 import { pipeRSC, renderRSCStream, isEdgeRuntime } from "./rsc-renderer.js";
 import { decodeServerFunctionArgs } from "./server-function-codec.js";
 import {
+  resolveCspNonce,
+  applyCspNonceToHtmlResponse,
+} from "./csp-nonce.js";
+import {
   getStorageAdapter,
   setStorageAdapter,
   readDist2Fallback,
@@ -2271,11 +2275,21 @@ async function resolveAndLoadServerFunction(id) {
  * @returns {Promise<Response>}
  */
 async function handleRequest(request, platformContext = {}) {
-  const response = await handleRequestInner(request, platformContext);
-  return finalizeHeadResponse(request, response);
+  const cspNonceHolder = { rootContext: null };
+  const response = await handleRequestInner(request, platformContext, cspNonceHolder);
+  const finalized = finalizeHeadResponse(request, response);
+  if (platformContext?.isSSG) {
+    return finalized;
+  }
+  const effectiveNonce = resolveCspNonce({
+    request,
+    rootContext: cspNonceHolder.rootContext,
+    response: finalized,
+  });
+  return applyCspNonceToHtmlResponse(finalized, effectiveNonce);
 }
 
-async function handleRequestInner(request, platformContext = {}) {
+async function handleRequestInner(request, platformContext = {}, cspNonceHolder = null) {
   const isHeadRequest = String(request?.method || "").toUpperCase() === "HEAD";
   if (typeof globalThis !== "undefined") {
     if (platformContext?.renderHtmlStream) {
@@ -2363,6 +2377,9 @@ async function handleRequestInner(request, platformContext = {}) {
   const cfg = await getDinouConfig();
   const bridge = new WebResponseBridge(platformContext);
   const rootContext = createRequestContext(simReq, bridge, platformContext);
+  if (cspNonceHolder) {
+    cspNonceHolder.rootContext = rootContext;
+  }
 
   return await requestStorage.run(rootContext, async () => {
   // 4. Plugin onRequest Hook (Universal Middlewares & Webhooks; skipped during build-time SSG)
@@ -2389,6 +2406,15 @@ async function handleRequestInner(request, platformContext = {}) {
           return new Response("Internal Server Error", { status: 500 });
         }
       }
+    }
+  }
+
+  // Resolve per-request CSP nonce (from rootContext.cspNonce, CSP response header, or x-nonce)
+  // so Server Components & PPR holes can read `getContext().cspNonce` during rendering.
+  if (!platformContext?.isSSG) {
+    const initialCspNonce = resolveCspNonce({ request, rootContext, bridge });
+    if (initialCspNonce) {
+      rootContext.cspNonce = initialCspNonce;
     }
   }
 
