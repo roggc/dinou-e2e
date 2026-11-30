@@ -256,6 +256,12 @@ async function readRequestBodyWithLimit(request, maxBytes) {
       if (value) {
         total += value.byteLength;
         if (total > maxBytes) {
+          try {
+            const cancelPromise = reader.cancel();
+            if (cancelPromise && typeof cancelPromise.catch === "function") {
+              cancelPromise.catch(() => {});
+            }
+          } catch (_) {}
           const err = new Error("Payload Too Large");
           err.$$dinouPayloadTooLarge = true;
           throw err;
@@ -2405,7 +2411,10 @@ async function handleRequestInner(request, platformContext = {}) {
         boundedBytes = await readRequestBodyWithLimit(request, maxBodyBytes);
       } catch (limitErr) {
         if (limitErr && limitErr.$$dinouPayloadTooLarge) {
-          return Response.json({ error: "Payload Too Large" }, { status: 413 });
+          return Response.json(
+            { error: "Payload Too Large" },
+            { status: 413, headers: { Connection: "close" } }
+          );
         }
         throw limitErr;
       }
@@ -2575,7 +2584,10 @@ async function handleRequestInner(request, platformContext = {}) {
           boundedFormBytes = await readRequestBodyWithLimit(request, maxFormBytes);
         } catch (limitErr) {
           if (limitErr && limitErr.$$dinouPayloadTooLarge) {
-            return Response.json({ error: "Payload Too Large" }, { status: 413 });
+            return Response.json(
+              { error: "Payload Too Large" },
+              { status: 413, headers: { Connection: "close" } }
+            );
           }
           throw limitErr;
         }
@@ -2681,7 +2693,10 @@ async function handleRequestInner(request, platformContext = {}) {
         body = JSON.parse(new TextDecoder().decode(errBodyBytes));
       } catch (e) {
         if (e && e.$$dinouPayloadTooLarge) {
-          return Response.json({ error: "Payload Too Large" }, { status: 413 });
+          return Response.json(
+            { error: "Payload Too Large" },
+            { status: 413, headers: { Connection: "close" } }
+          );
         }
       }
 

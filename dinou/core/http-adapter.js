@@ -145,7 +145,24 @@ async function sendWebResponseToNode(webResponse, res) {
     }
   }
 
-  const reqMethod = String(res?.req?.method || "").toUpperCase();
+  const incomingReq = res?.req;
+  const reqMethod = String(incomingReq?.method || "").toUpperCase();
+  const reqHasUnreadBody = Boolean(
+    incomingReq &&
+      reqMethod !== "GET" &&
+      reqMethod !== "HEAD" &&
+      !incomingReq.complete &&
+      (incomingReq.headers?.["transfer-encoding"] ||
+        Number(incomingReq.headers?.["content-length"] || 0) > 0)
+  );
+  if (reqHasUnreadBody || webResponse.status === 413) {
+    // RFC 9112 §9.6: when responding before consuming the full request body
+    // (e.g. 413 Payload Too Large or early 403 CSRF rejection), close the
+    // HTTP/1.1 connection so pooled keep-alive clients/proxies never reuse a
+    // socket with unread body bytes still queued on the wire.
+    res.setHeader("Connection", "close");
+  }
+
   if (!webResponse.body || reqMethod === "HEAD") {
     if (webResponse.body && typeof webResponse.body.cancel === "function") {
       try {
