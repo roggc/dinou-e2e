@@ -126,7 +126,7 @@ const INITIAL_TESTS: HsCsTestResult[] = [
   },
   {
     id: 6,
-    name: "6. Dynamic <DinouCacheSlot revalidate={0}> Storage Bypass Inside Static Non-PPR Page",
+    name: "6. Dynamic <DinouCacheSlot revalidate={0}> Storage Bypass & Dynamic Host Bailout (/nocache)",
     status: "pending",
     detail: "Waiting...",
   },
@@ -337,7 +337,6 @@ export function HsCsAutomatedSuiteRunner() {
           ["hscs-page-a-shared-slot-seq", "100"],
           ["hscs-page-a-outer-slot-seq", "100"],
           ["hscs-page-a-inner-slot-seq", "100"],
-          ["hscs-page-a-nocache-slot-seq", "100"],
         ];
         for (const [id, expected] of baselineIds) {
           const actual = getText(id);
@@ -360,7 +359,7 @@ export function HsCsAutomatedSuiteRunner() {
           await waitForText(`${prefix}-client-count`, "1");
         }
 
-        return "All 15 L1/Sidebar/PageA sequences at 100; 5 client state boxes incremented to 1";
+        return "All 14 L1/Sidebar/PageA sequences at 100; 5 client state boxes incremented to 1";
       });
 
       // SCENARIO 2: Surgical Page A Slot Revalidation + Server Action Prop Inside Slot
@@ -551,17 +550,71 @@ export function HsCsAutomatedSuiteRunner() {
         return "Inner slots updated (100->101) without touching outer (100); Outer slots updated (100->101) reusing cached inner (101)";
       });
 
-      // SCENARIO 6: Dynamic <DinouCacheSlot revalidate={0}> Storage Bypass Inside Static Page
+      // SCENARIO 6: Dynamic <DinouCacheSlot revalidate={0}> Storage Bypass & Dynamic Host Bailout (/nocache)
       await runStep(6, async () => {
+        fetchedUrls.length = 0;
+        clickEl("hscs-link-nocache");
+        await waitForEl("hscs-nocache-page");
+        await waitForText("hscs-nocache-outer-seq", "100");
+        await waitForText("hscs-page-a-nocache-slot-seq", "100");
+
+        const layoutReqsToNoCache = fetchedUrls.filter((u) => u.includes("/____rsc_layout"));
+        if (layoutReqsToNoCache.length !== 0) {
+          throw new Error(
+            `Expected 0 /____rsc_layout requests navigating to /nocache under static L1 Layout, got ${layoutReqsToNoCache.length}`
+          );
+        }
+
+        // 6a. refreshSlot bypasses slot storage cache (100->101) without revalidateTag or { fresh: true } while host outer stays 100
         await hscsMutateState({ pageANoCacheSlotSeq: 101 });
-        // Note: NO revalidateTag and NO { fresh: true } needed because revalidate={0} bypasses slot storage!
         refreshSlot("hscs-page-a-nocache-slot");
         await waitForText("hscs-page-a-nocache-slot-seq", "101");
 
-        if (getText("hscs-page-a-seq") !== "100") {
-          throw new Error("Page A outer seq changed during revalidate={0} slot refresh!");
+        if (getText("hscs-nocache-outer-seq") !== "100") {
+          throw new Error("NoCache page outer seq changed during revalidate={0} slot refresh!");
         }
-        return "revalidate={0} slot bypassed storage cache (100->101) without revalidateTag or fresh:true while Page A stayed at 100";
+
+        // 6b. Return to Static Page A (pageCache hit: 0 RSC fetches)
+        fetchedUrls.length = 0;
+        clickEl("hscs-link-page-a");
+        await waitForEl("hscs-page-a");
+        const returnToAReqs = fetchedUrls.filter(
+          (u) => u.includes("/____rsc_page") || u.includes("/____rsc_layout")
+        );
+        if (returnToAReqs.length !== 0) {
+          throw new Error(
+            `Expected 0 RSC requests returning from /nocache -> Static Page A, got ${returnToAReqs.length}`
+          );
+        }
+
+        // 6c. Re-entering /nocache MUST re-fetch fresh RSC (102) because <DinouCacheSlot revalidate={0}> on non-PPR marks the host page dynamic!
+        await hscsMutateState({ pageANoCacheSlotSeq: 102 });
+        fetchedUrls.length = 0;
+        clickEl("hscs-link-nocache");
+        await waitForEl("hscs-nocache-page");
+        await waitForText("hscs-page-a-nocache-slot-seq", "102");
+        const revisitNoCachePageReqs = fetchedUrls.filter((u) =>
+          u.includes("/____rsc_page")
+        );
+        const revisitNoCacheLayoutReqs = fetchedUrls.filter((u) =>
+          u.includes("/____rsc_layout")
+        );
+        if (revisitNoCachePageReqs.length < 1) {
+          throw new Error(
+            "Expected /nocache (dynamic host via revalidate={0} slot) to re-fetch /____rsc_page on revisit!"
+          );
+        }
+        if (revisitNoCacheLayoutReqs.length !== 0) {
+          throw new Error(
+            `Expected 0 /____rsc_layout requests on /nocache revisit, got ${revisitNoCacheLayoutReqs.length}`
+          );
+        }
+
+        // Return cleanly to Static Page A before Scenario 7
+        clickEl("hscs-link-page-a");
+        await waitForEl("hscs-page-a");
+
+        return "revalidate={0} slot bypassed storage (100->101) without revalidateTag/fresh, bailed out /nocache host to dynamic (re-fetched 102 on revisit), while Static L1 Layout & Static Page A stayed cached";
       });
 
       // SCENARIO 7: Round-Trip Soft Navigation (Page A -> Page B -> Page A)
@@ -611,7 +664,6 @@ export function HsCsAutomatedSuiteRunner() {
           ["hscs-page-a-shared-slot-seq", "101"],
           ["hscs-page-a-outer-slot-seq", "101"],
           ["hscs-page-a-inner-slot-seq", "101"],
-          ["hscs-page-a-nocache-slot-seq", "101"],
         ];
         for (const [id, expected] of expectedPageASlots) {
           const actual = getText(id);
@@ -622,7 +674,7 @@ export function HsCsAutomatedSuiteRunner() {
           }
         }
 
-        return "Page A -> Page B -> Page A: 0 layout/page network hits on return, L1 states preserved, and all 5 Page A slots kept 101!";
+        return "Page A -> Page B -> Page A: 0 layout/page network hits on return, L1 states preserved, and all 4 Page A slots kept 101!";
       });
 
       // SCENARIO 8: Unmounted Slot Refresh While on Sibling Page (Refresh Page A Slot While on Page B)

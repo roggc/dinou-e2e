@@ -203,6 +203,13 @@ export default function HsCacheSlotLayout({
           >
             Nested L2 Route
           </Link>
+          <Link
+            id="hscs-link-nocache"
+            href="/t-rigurous-hs-cache-slot/nocache"
+            className="underline text-rose-300"
+          >
+            NoCache Slot Route (Dynamic)
+          </Link>
         </nav>
 
         <HsCsAutomatedSuiteRunner />

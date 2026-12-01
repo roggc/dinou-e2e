@@ -150,30 +150,7 @@ export default function HsCacheSlotPageA({
           }}
         </DinouCacheSlot>
 
-        {/* 4. Dynamic revalidate={0} Bypass Slot inside Static Page A */}
-        <DinouCacheSlot id="hscs-page-a-nocache-slot" revalidate={0}>
-          {async () => {
-            const s = getHsCsState();
-            return (
-              <div
-                id="hscs-page-a-nocache-slot-box"
-                className="p-3 rounded-lg bg-slate-950 border border-rose-500/60 space-y-2"
-              >
-                <div>
-                  Page A <code>revalidate=&#123;0&#125;</code> Slot Seq:{" "}
-                  <strong
-                    id="hscs-page-a-nocache-slot-seq"
-                    className="text-rose-300"
-                  >
-                    {s.pageANoCacheSlotSeq}
-                  </strong>
-                </div>
-              </div>
-            );
-          }}
-        </DinouCacheSlot>
-
-        {/* 5. Fast Clock-TTL revalidate={1} Slot inside Static Page A */}
+        {/* 4. Fast Clock-TTL revalidate={1} Slot inside Static Page A */}
         <DinouCacheSlot
           id="hscs-page-a-ttl-slot"
           tag="hscs-page-a-ttl-slot-tag"

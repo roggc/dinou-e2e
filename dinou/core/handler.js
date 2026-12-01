@@ -6515,16 +6515,18 @@ async function handleRequestInner(request, platformContext = {}, cspNonceHolder 
         };
 
         const ssgPprUnwrappedBailout = Boolean(platformContext?.isSSG && isPprConfig && dynamicState.value);
-        const shouldCacheISG =
-          (!isDevelopment &&
-            !isHeadRequest &&
+        const isRouteStaticEligible = Boolean(
+          !isHeadRequest &&
             genMeta.status === 200 &&
             !isNotFound.value &&
             !isPathBlocked &&
             !dynamicState.value &&
             !(hasMetadataDynamicTombstone && isPprConfig) &&
             allowISGValue !== false &&
-            Object.keys(queryObj).length === 0) ||
+            Object.keys(queryObj).length === 0
+        );
+        const shouldCacheISG =
+          (!isDevelopment && isRouteStaticEligible) ||
           (platformContext.isSSG === true &&
             !ssgPprUnwrappedBailout &&
             !isNotFound.value &&
@@ -6596,18 +6598,19 @@ async function handleRequestInner(request, platformContext = {}, cspNonceHolder 
             const isPageOwnDynamic = Boolean(
               pageDynamicStateRef.value ||
                 isDynamicConfig ||
-                (!shouldCacheISG && !hasDynamicLayoutConfig)
+                (!isRouteStaticEligible && !hasDynamicLayoutConfig)
             );
             const initialPageCacheMode = isPageOwnDynamic
               ? "dynamic"
               : isPprConfig || isPagePprConfig
               ? "ppr"
               : "static";
-            const initialLayoutCacheMode = hasDynamicLayoutConfig
-              ? "dynamic"
-              : isPprConfig
-              ? "ppr"
-              : "static";
+            const initialLayoutCacheMode =
+              hasDynamicLayoutConfig || (dynamicState.value && !pageDynamicStateRef.value)
+                ? "dynamic"
+                : isPprConfig
+                ? "ppr"
+                : "static";
             const initialPageRevalidate =
               initialPageCacheMode === "static" &&
               typeof revalidate === "number" &&
