@@ -1039,10 +1039,13 @@ function generateRouteTypes(projectRoot = process.cwd(), options = {}) {
       effectivePatternsSet.add(cur.length === 0 ? "/" : "/" + cur.join("/"));
     }
   }
-  const parentDirectoriesUnion = Array.from(parentDirsSet)
-    .sort()
-    .map((p) => `  | ${JSON.stringify(p)}`)
-    .join("\n");
+  const parentDirectoriesUnion =
+    navigableKeys.length > 0
+      ? Array.from(parentDirsSet)
+          .sort()
+          .map((p) => `  | ${JSON.stringify(p)}`)
+          .join("\n")
+      : "  | never";
   const effectivePatternsUnion =
     effectivePatternsSet.size > 0
       ? Array.from(effectivePatternsSet)

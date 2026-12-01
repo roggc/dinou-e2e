@@ -1351,12 +1351,17 @@ type RelativeLinkTargetFromSegs<FromSegs extends string[]> =
         "/" extends DinouEffectiveRoutePattern ? true : false
       >;
 
+type DinouEffectiveDynamicPattern = Extract<
+  DinouEffectiveRoutePattern,
+  `${string}[${string}]${string}`
+>;
+
 type RelativeDynamicPatternFromSegs<FromSegs extends string[]> =
   FromSegs extends [infer FirstSeg extends string, ...string[]]
     ? | Extract<
           DistributeAllRelativePatternsFromSegs<
             FromSegs,
-            Extract<DinouDynamicRoutePattern, `/${FirstSeg}` | `/${FirstSeg}/${string}`>
+            Extract<DinouEffectiveDynamicPattern, `/${FirstSeg}` | `/${FirstSeg}/${string}`>
           >,
           `${string}[${string}]${string}`
         >
@@ -1364,7 +1369,7 @@ type RelativeDynamicPatternFromSegs<FromSegs extends string[]> =
           ? never
           : JoinSlash<ToDotDotSegments<FromSegs>> extends infer Dots extends string
             ? Exclude<
-                DinouDynamicRoutePattern,
+                DinouEffectiveDynamicPattern,
                 `/${FirstSeg}` | `/${FirstSeg}/${string}`
               > extends infer CrossDyn extends string
               ? [CrossDyn] extends [never]
@@ -1372,7 +1377,7 @@ type RelativeDynamicPatternFromSegs<FromSegs extends string[]> =
                 : `${Dots}${CrossDyn}`
               : never
             : never)
-    : StripLeadingSlash<DinouDynamicRoutePattern> extends infer BareDyn extends string
+    : StripLeadingSlash<DinouEffectiveDynamicPattern> extends infer BareDyn extends string
       ? BareDyn | `./${BareDyn}`
       : never;
 
