@@ -257,5 +257,23 @@ export default defineConfig({
         });
       },
     },
+    {
+      name: "e2e-105-csp-nonce",
+      onRequest(request, rootContext) {
+        const logicalPath = rootContext?.req?.path || new URL(request.url).pathname;
+        if (!logicalPath.startsWith("/e2e-105/csp-nonce")) {
+          return;
+        }
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 1) {
+          bin += String.fromCharCode(bytes[i]);
+        }
+        const nonce = btoa(bin);
+        const csp = `default-src 'self'; script-src 'self' 'nonce-${nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self';`;
+        rootContext?.res?.setHeader?.("Content-Security-Policy", csp);
+      },
+    },
   ],
 });
