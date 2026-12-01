@@ -133,5 +133,46 @@ export default defineConfig({
         }
       },
     },
+    {
+      name: "z103-mw-auth-gate",
+      onRequest(request, rootContext) {
+        const reqUrl = new URL(request.url);
+        const rawPath = reqUrl.pathname;
+        const logicalPath = rootContext?.req?.path || rawPath;
+        const rawCookie = request.headers.get("cookie") || "";
+        const isAuthed = /(?:^|;\s*)z103_auth=valid-session-103(?:;|$)/.test(rawCookie);
+
+        // 1. Hard-deny 401 API/route endpoint
+        if (logicalPath === "/z103-mw-gate/api-denied") {
+          if (!isAuthed) {
+            return new Response("Z103_ACCESS_DENIED", { status: 401 });
+          }
+          return Response.json({ ok: true, secret: "Z103_API_SECRET_OK" });
+        }
+
+        // 2. Block unauthenticated Server Function POSTs originating from /protected
+        if (rawPath === "/____server_function____" && request.method === "POST") {
+          const referer = request.headers.get("referer") || "";
+          let refPath = "";
+          try {
+            refPath = new URL(referer).pathname;
+          } catch {}
+          if (refPath.startsWith("/z103-mw-gate/protected") && !isAuthed) {
+            return Response.json({ error: "unauthorized" }, { status: 401 });
+          }
+          return;
+        }
+
+        // 3. Auth gate on /protected (covers BOTH Direct SSR and /____rsc_page____ / /____rsc_layout____!)
+        if (logicalPath.startsWith("/z103-mw-gate/protected") && !isAuthed) {
+          const headers = new Headers({
+            Location: "/z103-mw-gate/login?from=protected",
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+          });
+          headers.append("Set-Cookie", "z103_gate_reason=unauth; Path=/");
+          return new Response("", { status: 302, headers });
+        }
+      },
+    },
   ],
 });
