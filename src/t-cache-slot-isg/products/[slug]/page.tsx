@@ -29,10 +29,10 @@ export default function SlotIsgProductPage({ params }: PageProps) {
   const nextPage = (pageRenderCounts.get(params.slug) ?? 0) + 1;
   pageRenderCounts.set(params.slug, nextPage);
 
-  const stockRevalidate = params.slug.startsWith("swr-") ? 2 : 3600;
+  const stockRevalidate = params.slug.startsWith("swr-") ? 2 : 86400;
   const fnSlotProps: DinouCacheSlotProps = {
     id: `e2e-fn-${params.slug}`,
-    revalidate: 3600,
+    revalidate: 86400,
     children: async () => (
       <p data-testid="slot-fn-child">{`FnSlot:${params.slug}`}</p>
     ),

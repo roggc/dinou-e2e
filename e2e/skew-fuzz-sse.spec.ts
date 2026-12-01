@@ -245,16 +245,33 @@ test.describe.serial("Check #104 — Deployment Skew, Malformed Fuzzing & SSE Ab
       expect(sseResult.ct).toContain("text/event-stream");
       expect(sseResult.ttfcMs).toBeLessThan(500);
 
-      await page.waitForTimeout(350);
-      const sseState1 = await page.evaluate(() => (window as any).__E2E_104__.getState());
-      if (isCloudflare) {
-        expect(sseState1.z104SseSignalAborted || sseState1.z104SseCancelCalled).toBe(true);
-      } else {
-        expect(sseState1.z104SseSignalAborted).toBe(true);
-        expect(sseState1.z104SseCancelCalled).toBe(true);
-      }
+      // Wrangler dev's local Miniflare proxy buffers a few small SSE frames before propagating
+      // TCP disconnect to workerd's ReadableStream.cancel() (~350-650ms vs <50ms on Node/Deno/Bun).
+      let sseState1: {
+        z104SseSignalAborted: boolean;
+        z104SseCancelCalled: boolean;
+        z104SseTicksProduced: number;
+      } = {
+        z104SseSignalAborted: false,
+        z104SseCancelCalled: false,
+        z104SseTicksProduced: 0,
+      };
+      await expect
+        .poll(
+          async () => {
+            sseState1 = await page.evaluate(() => (window as any).__E2E_104__.getState());
+            return isCloudflare
+              ? Boolean(sseState1.z104SseSignalAborted || sseState1.z104SseCancelCalled)
+              : Boolean(sseState1.z104SseSignalAborted && sseState1.z104SseCancelCalled);
+          },
+          {
+            timeout: isCloudflare ? 2500 : 1500,
+            intervals: [100, 150, 200],
+          }
+        )
+        .toBe(true);
       expect(sseState1.z104SseTicksProduced).toBeGreaterThanOrEqual(2);
-      expect(sseState1.z104SseTicksProduced).toBeLessThan(15);
+      expect(sseState1.z104SseTicksProduced).toBeLessThan(isCloudflare ? 20 : 15);
 
       await page.waitForTimeout(350);
       const sseState2 = await page.evaluate(() => (window as any).__E2E_104__.getState());
