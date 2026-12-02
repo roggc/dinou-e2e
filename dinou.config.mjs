@@ -190,6 +190,7 @@ export default defineConfig({
             z104SseSignalAborted: false,
           };
         }
+        const runState = globalThis[stateSym];
         const encoder = new TextEncoder();
         let timer = null;
         let closed = false;
@@ -204,8 +205,9 @@ export default defineConfig({
         };
 
         const onSignalAbort = () => {
-          const st = globalThis[stateSym];
-          if (st) st.z104SseSignalAborted = true;
+          if (globalThis[stateSym] === runState) {
+            runState.z104SseSignalAborted = true;
+          }
           stopTimer();
         };
 
@@ -221,9 +223,15 @@ export default defineConfig({
           start(controller) {
             const emitTick = () => {
               if (closed) return;
+              if (globalThis[stateSym] !== runState) {
+                stopTimer();
+                try {
+                  controller.close();
+                } catch {}
+                return;
+              }
               tick += 1;
-              const st = globalThis[stateSym];
-              if (st) st.z104SseTicksProduced = tick;
+              runState.z104SseTicksProduced = tick;
               try {
                 controller.enqueue(encoder.encode(`data: {"tick":${tick}}\n\n`));
               } catch {
@@ -241,8 +249,9 @@ export default defineConfig({
             timer = setInterval(emitTick, 80);
           },
           cancel() {
-            const st = globalThis[stateSym];
-            if (st) st.z104SseCancelCalled = true;
+            if (globalThis[stateSym] === runState) {
+              runState.z104SseCancelCalled = true;
+            }
             stopTimer();
           },
         });
