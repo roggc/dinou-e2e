@@ -258,3 +258,47 @@ test("handler.js: simultaneous page + slot TTL expiry triggers single revalidati
     "PPR RSC hit must guard slot-only background SWR with !isPprPageExpired"
   );
 });
+
+test("cache-slot.js + cache-revalidate.js: post-slot-refresh host sync bypasses stale in-flight SWR coalescing and preserves slotSnapshotGenTime watermark", async () => {
+  const cacheSlotSrc = fs.readFileSync(resolveDinouFile("core/cache-slot.js"), "utf8");
+  const cacheRevalSrc = fs.readFileSync(resolveDinouFile("core/cache-revalidate.js"), "utf8");
+
+  // 1. getSlotJSX host sync must pass forceNewPass: true so a freshly written slot.json
+  //    never coalesces onto an already-running background slot SWR that read stale data.
+  assert.match(
+    cacheSlotSrc,
+    /revalidateLayout\([^)]*onlyRefreshSlots:\s*true[\s\S]*?forceNewPass:\s*true/,
+    "getSlotJSX must pass forceNewPass: true to revalidateLayout"
+  );
+  assert.match(
+    cacheSlotSrc,
+    /revalidatePage\([^)]*onlyRefreshSlots:\s*true[\s\S]*?forceNewPass:\s*true/,
+    "getSlotJSX must pass forceNewPass: true to revalidatePage"
+  );
+
+  // 2. revalidatePage & revalidateLayout must bypass inflight dedup when forceNewPass is true
+  assert.match(
+    cacheRevalSrc,
+    /const forceNewPass = Boolean\(internalOptions\?\.forceNewPass\);[\s\S]*?const useInflightDedup =\s*!isCloudflareWorkersRuntime\(\)\s*&&\s*!isInsideRevalQueue\s*&&\s*!forceNewPass;/,
+    "revalidatePage/revalidateLayout must skip inflight coalescing when forceNewPass is true"
+  );
+
+  // 3. pageSlotsGeneratedAt & layoutSlotsGeneratedAt must stamp the pre-HTML-render slot snapshot watermark
+  //    (slotSnapshotGenTime / layoutSlotSnapshotGenTime) rather than post-render commitGenTime so a
+  //    concurrent slot write during HTML/KV I/O can never be masked on subsequent reload.
+  assert.match(
+    cacheRevalSrc,
+    /slotSnapshotGenTime\s*=\s*nextMonotonicGenTime\(newGenTime\)/,
+    "revalidatePage must capture slotSnapshotGenTime immediately after slot reads"
+  );
+  assert.match(
+    cacheRevalSrc,
+    /currentMeta\.pageSlotsGeneratedAt\s*=\s*slotSnapshotGenTime\s*>\s*0\s*\?\s*slotSnapshotGenTime\s*:\s*commitGenTime/,
+    "revalidatePage must persist slotSnapshotGenTime as pageSlotsGeneratedAt"
+  );
+  assert.match(
+    cacheRevalSrc,
+    /currentMeta\.layoutSlotsGeneratedAt\s*=\s*layoutSlotSnapshotGenTime\s*>\s*0\s*\?\s*layoutSlotSnapshotGenTime\s*:\s*commitLayoutGenTime/,
+    "revalidateLayout must persist layoutSlotSnapshotGenTime as layoutSlotsGeneratedAt"
+  );
+});
