@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -301,4 +302,109 @@ test("cache-slot.js + cache-revalidate.js: post-slot-refresh host sync bypasses 
     /currentMeta\.layoutSlotsGeneratedAt\s*=\s*layoutSlotSnapshotGenTime\s*>\s*0\s*\?\s*layoutSlotSnapshotGenTime\s*:\s*commitLayoutGenTime/,
     "revalidateLayout must persist layoutSlotSnapshotGenTime as layoutSlotsGeneratedAt"
   );
+});
+
+test("http-adapter.js: nodeToWebRequest keeps Request.signal alive across mid-stream GC and releases it on finish/close", () => {
+  const adapterUrl = pathToFileURL(resolveDinouFile("core/http-adapter.js")).href;
+  const script = `
+    import { EventEmitter } from "node:events";
+    import { nodeToWebRequest, sendWebResponseToNode } from ${JSON.stringify(adapterUrl)};
+
+    function makeMockReqRes() {
+      const req = new EventEmitter();
+      req.method = "GET";
+      req.url = "/api/z104-sse";
+      req.headers = { host: "localhost:3000" };
+      req.aborted = false;
+      const res = new EventEmitter();
+      res.writableEnded = false;
+      res.destroyed = false;
+      res.headersSent = false;
+      res.statusCode = 200;
+      res.req = req;
+      res.setHeader = () => {};
+      res.getHeader = () => undefined;
+      res.write = () => true;
+      res.end = () => { res.writableEnded = true; res.emit("finish"); };
+      return { req, res };
+    }
+
+    // Case 1: Mid-stream GC after webReq leaves scope must NOT drop request.signal abort listener
+    const { req: req1, res: res1 } = makeMockReqRes();
+    let signalAborted = false;
+    let cancelCalled = false;
+    let weakReq1;
+    let weakSig1;
+
+    await (async () => {
+      const webReq = nodeToWebRequest(req1, res1);
+      weakReq1 = new WeakRef(webReq);
+      weakSig1 = new WeakRef(webReq.signal);
+      webReq.signal.addEventListener("abort", () => { signalAborted = true; }, { once: true });
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("data: tick1\\n\\n"));
+        },
+        cancel() {
+          cancelCalled = true;
+        },
+      });
+      const webRes = new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+      await sendWebResponseToNode(webRes, res1);
+    })();
+
+    // Force multiple GC cycles while the SSE response is still open
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      global.gc();
+    }
+
+    // Premature client disconnect
+    res1.destroyed = true;
+    res1.emit("close");
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Force GC after close to ensure retainedWebRequest is released (no memory leak)
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      global.gc();
+    }
+    const collectedAfterClose = weakReq1.deref() === undefined && weakSig1.deref() === undefined;
+
+    // Case 2: Normal response finish must also release retainedWebRequest for GC
+    const { req: req2, res: res2 } = makeMockReqRes();
+    let weakReq2;
+    let weakSig2;
+    (() => {
+      const webReq = nodeToWebRequest(req2, res2);
+      weakReq2 = new WeakRef(webReq);
+      weakSig2 = new WeakRef(webReq.signal);
+    })();
+    res2.end();
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      global.gc();
+    }
+    const collectedAfterFinish = weakReq2.deref() === undefined && weakSig2.deref() === undefined;
+
+    console.log(JSON.stringify({
+      signalAborted,
+      cancelCalled,
+      collectedAfterClose,
+      collectedAfterFinish,
+    }));
+  `;
+
+  const out = execFileSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", script], {
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  const result = JSON.parse(out.trim().split(/\r?\n/).pop());
+  assert.equal(result.signalAborted, true, "request.signal abort listener must fire even after mid-stream GC");
+  assert.equal(result.cancelCalled, true, "ReadableStream.cancel() must fire on premature client disconnect");
+  assert.equal(result.collectedAfterClose, true, "Request.signal must be eligible for GC after response close");
+  assert.equal(result.collectedAfterFinish, true, "Request.signal must be eligible for GC after normal finish");
 });
