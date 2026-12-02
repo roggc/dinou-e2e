@@ -15643,6 +15643,10 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         const directPageRes = await page.goto("/t-api-ref-nav/guarded");
         expect(directPageRes?.status()).toBe(200);
         await expect(page).toHaveURL(/\/t-api-ref-nav\/login\?from=guarded$/);
+        await page.waitForSelector('body[data-hydrated="true"]', {
+          state: "attached",
+          timeout: 15000,
+        });
         await expect(page.getByTestId("api-nav-login-from")).toHaveText(
           "from=guarded|q=empty"
         );
