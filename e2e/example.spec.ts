@@ -70,7 +70,15 @@ const test = base.extend({
       const origGoto = p.goto.bind(p);
       p.goto = async (...args: any[]) => {
         await waitForHydrationIfApplicable(p);
-        return origGoto(...args);
+        try {
+          return await origGoto(...args);
+        } catch (err: any) {
+          if (err?.message?.includes("WebKit encountered an internal error")) {
+            await p.waitForTimeout(500);
+            return await origGoto(...args);
+          }
+          throw err;
+        }
       };
     };
 
