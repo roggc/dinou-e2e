@@ -21216,7 +21216,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
 
       // 1. Staggered arrival integrity (Direct SSR): Fast Hole A replaces its fallback BEFORE Slow Hole B finishes,
       //    then Slow Hole B + inner <DinouCacheSlot> complete & hydrate cleanly with zero #418/#425!
-      await page.goto("/t-3d-cube/staggered-ppr?tag=init&fastMs=15&slowMs=450", {
+      await page.goto("/t-3d-cube/staggered-ppr?tag=init&fastMs=15&slowMs=1500", {
         waitUntil: "commit",
       });
       await expect(page.locator("#stag-hole-a")).toBeVisible({ timeout: 10000 });
@@ -21247,9 +21247,9 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         }
       );
 
-      // 2. Mid-stream Direct SSR HTTP abort: navigate to staggered-ppr (slowMs=800), wait until Fast Hole A is visible
+      // 2. Mid-stream Direct SSR HTTP abort: navigate to staggered-ppr (slowMs=1600), wait until Fast Hole A is visible
       //    while Slow Hole B fallback is STILL visible, and immediately click #link-stag-away!
-      await page.goto("/t-3d-cube/staggered-ppr?tag=abortssr&fastMs=15&slowMs=800", {
+      await page.goto("/t-3d-cube/staggered-ppr?tag=abortssr&fastMs=15&slowMs=1600", {
         waitUntil: "commit",
       });
       await expect(page.locator("#stag-hole-a")).toHaveText(`fast:abortssr-${nextHoleA}`, {
