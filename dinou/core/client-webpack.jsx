@@ -639,6 +639,9 @@ const bufferStaticExportResponse = (res) => {
   if (isStaticExportUnloading()) {
     return new Promise(() => {});
   }
+  if (res && res.__dinouBuffered) {
+    return res;
+  }
   return res.arrayBuffer().then(
     (buf) => {
       if (isStaticExportUnloading()) {
@@ -1089,7 +1092,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         }
         if (staticExport) {
           untrackActiveNavEntry();
-          return res.__dinouBuffered ? res : bufferStaticExportResponse(res);
+          return bufferStaticExportResponse(res);
         }
         const contentType = (res.headers.get("content-type") || "").toLowerCase();
         if (
@@ -1301,7 +1304,7 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0, isPrefetch = 
           }
           if (staticExport) {
             untrackActiveLayoutNavEntry();
-            return res.__dinouBuffered ? res : bufferStaticExportResponse(res);
+            return bufferStaticExportResponse(res);
           }
           const layoutContentType = (res.headers.get("content-type") || "").toLowerCase();
           if (
