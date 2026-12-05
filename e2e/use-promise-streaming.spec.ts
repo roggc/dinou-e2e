@@ -97,7 +97,7 @@ test.describe.serial("Check #101: React 19 use(promise) Streaming & PPR #419 Gua
     const origin = baseURL || "http://localhost:3000";
     await mutateZ101State(browser, origin, {
       z101PromiseSeq: 1011,
-      z101DelayMs: 650,
+      z101DelayMs: 1500,
       z101ShouldReject: false,
     });
 
