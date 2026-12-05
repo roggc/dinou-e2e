@@ -408,3 +408,162 @@ test("http-adapter.js: nodeToWebRequest keeps Request.signal alive across mid-st
   assert.equal(result.collectedAfterClose, true, "Request.signal must be eligible for GC after response close");
   assert.equal(result.collectedAfterFinish, true, "Request.signal must be eligible for GC after normal finish");
 });
+
+test("client.jsx + client-webpack.jsx: static initial hydration buffers body inside fetchWithInitialHydrationRetry and retries mid-body stream drops", async () => {
+  for (const rel of ["core/client.jsx", "core/client-webpack.jsx"]) {
+    const src = fs.readFileSync(resolveDinouFile(rel), "utf8");
+
+    assert.match(
+      src,
+      /const INITIAL_HYDRATION_RETRY_DELAYS = \[60, 180, 450, 1000, 2000\];/,
+      `${rel} must use widened initial hydration retry backoff`
+    );
+    assert.match(
+      src,
+      /fetchWithInitialHydrationRetry\(\s*fetchPageOnce,\s*isInitialHydration,\s*shouldBufferStaticInitialPage\s*\)/,
+      `${rel} must pass shouldBufferStaticInitialPage to fetchWithInitialHydrationRetry`
+    );
+    assert.match(
+      src,
+      /fetchWithInitialHydrationRetry\(\s*fetchLayoutOnce,\s*isInitialHydration,\s*shouldBufferStaticInitialLayout\s*\)/,
+      `${rel} must pass shouldBufferStaticInitialLayout to fetchWithInitialHydrationRetry`
+    );
+
+    // Extract actual isNavigationAbortError + fetchWithInitialHydrationRetry definitions
+    // and execute them behaviorally against mid-body drops, dynamic streams, redirects, and 500s.
+    const abortMatch = src.match(
+      /const isNavigationAbortError = [\s\S]*?^};/m
+    );
+    const retryMatch = src.match(
+      /const INITIAL_HYDRATION_RETRY_DELAYS = \[[^\]]+\];[\s\S]*?const fetchWithInitialHydrationRetry = [\s\S]*?^};/m
+    );
+    assert.ok(abortMatch, `${rel}: could not extract isNavigationAbortError`);
+    assert.ok(retryMatch, `${rel}: could not extract fetchWithInitialHydrationRetry`);
+
+    const makeHarness = ({ staticExport = false, unloading = false } = {}) => {
+      let isUnloading = unloading;
+      const fn = new Function(
+        "isStaticExportMode",
+        "isStaticExportUnloading",
+        `${abortMatch[0]}\n${retryMatch[0]}\nreturn { isNavigationAbortError, fetchWithInitialHydrationRetry };`
+      );
+      const exportsObj = fn(
+        () => staticExport,
+        () => isUnloading
+      );
+      return {
+        ...exportsObj,
+        setUnloading: (v) => {
+          isUnloading = Boolean(v);
+        },
+      };
+    };
+
+    // 1. Mid-body stream drop (attempt 1) + header drop (attempt 2) -> recovers cleanly on attempt 3
+    //    and preserves Dinou cache headers while stripping stale content-encoding/content-length.
+    {
+      const { fetchWithInitialHydrationRetry } = makeHarness();
+      let calls = 0;
+      const res = await fetchWithInitialHydrationRetry(
+        async () => {
+          calls += 1;
+          if (calls === 1) {
+            return {
+              ok: true,
+              status: 200,
+              statusText: "OK",
+              headers: new Headers({ "content-type": "text/x-component" }),
+              arrayBuffer: async () => {
+                throw new TypeError("Error in input stream");
+              },
+            };
+          }
+          if (calls === 2) {
+            throw new TypeError("Load failed");
+          }
+          return new Response('0:["$","div",null,"ok"]\n', {
+            status: 200,
+            headers: {
+              "content-type": "text/x-component",
+              "x-dinou-cache-mode": "static",
+              "x-dinou-revalidate": "3600",
+              "content-encoding": "gzip",
+              "content-length": "999",
+            },
+          });
+        },
+        true,
+        true
+      );
+      assert.equal(calls, 3, `${rel}: should retry mid-body and header drops`);
+      assert.equal(res.__dinouBuffered, true, `${rel}: recovered static response must be marked buffered`);
+      assert.equal(res.headers.get("x-dinou-cache-mode"), "static");
+      assert.equal(res.headers.get("x-dinou-revalidate"), "3600");
+      assert.equal(res.headers.get("content-encoding"), null);
+      assert.equal(res.headers.get("content-length"), null);
+      assert.equal(await res.text(), '0:["$","div",null,"ok"]\n');
+    }
+
+    // 2. Dynamic / PPR streaming (shouldBufferStaticBody = false) must NOT call arrayBuffer()
+    {
+      const { fetchWithInitialHydrationRetry } = makeHarness();
+      let arrayBufferCalled = false;
+      const rawStreamRes = {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "text/x-component" }),
+        arrayBuffer: async () => {
+          arrayBufferCalled = true;
+          throw new Error("must not buffer streaming response");
+        },
+      };
+      const out = await fetchWithInitialHydrationRetry(async () => rawStreamRes, true, false);
+      assert.equal(out, rawStreamRes, `${rel}: streaming response must pass through untouched`);
+      assert.equal(arrayBufferCalled, false);
+    }
+
+    // 3. x-rsc-redirect and HTTP 500 non-RSC responses must short-circuit without buffering or retrying
+    {
+      const { fetchWithInitialHydrationRetry } = makeHarness();
+      let calls = 0;
+      const redirectRes = {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "x-rsc-redirect": "/login" }),
+        arrayBuffer: async () => {
+          throw new Error("must not buffer redirect");
+        },
+      };
+      const outRedirect = await fetchWithInitialHydrationRetry(
+        async () => {
+          calls += 1;
+          return redirectRes;
+        },
+        true,
+        true
+      );
+      assert.equal(calls, 1);
+      assert.equal(outRedirect, redirectRes);
+
+      let errCalls = 0;
+      const err500Res = {
+        ok: false,
+        status: 500,
+        headers: new Headers({ "content-type": "text/plain" }),
+        arrayBuffer: async () => {
+          throw new Error("must not buffer non-RSC 500");
+        },
+      };
+      const out500 = await fetchWithInitialHydrationRetry(
+        async () => {
+          errCalls += 1;
+          return err500Res;
+        },
+        true,
+        true
+      );
+      assert.equal(errCalls, 1);
+      assert.equal(out500, err500Res);
+    }
+  }
+});

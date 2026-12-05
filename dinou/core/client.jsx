@@ -879,24 +879,75 @@ const clearErroredCaches = () => {
   erroredLayoutCacheKeys.clear();
 };
 
-const INITIAL_HYDRATION_RETRY_DELAYS = [60, 180, 450];
+const INITIAL_HYDRATION_RETRY_DELAYS = [60, 180, 450, 1000, 2000];
 
-const fetchWithInitialHydrationRetry = (fetchOnce, isInitialHydration) => {
+const fetchWithInitialHydrationRetry = (
+  fetchOnce,
+  isInitialHydration,
+  shouldBufferStaticBody = false
+) => {
   const attempt = (retryIdx) =>
-    fetchOnce().catch((err) => {
-      if (
-        isInitialHydration &&
-        !isStaticExportUnloading() &&
-        isNavigationAbortError(err) &&
-        retryIdx < INITIAL_HYDRATION_RETRY_DELAYS.length
-      ) {
-        const delayMs = INITIAL_HYDRATION_RETRY_DELAYS[retryIdx];
-        return new Promise((resolve) => setTimeout(resolve, delayMs)).then(() =>
-          isStaticExportUnloading() ? new Promise(() => {}) : attempt(retryIdx + 1)
-        );
-      }
-      throw err;
-    });
+    fetchOnce()
+      .then((res) => {
+        if (!shouldBufferStaticBody || !isInitialHydration || !res) {
+          return res;
+        }
+        if (isStaticExportUnloading()) {
+          try {
+            res.body?.cancel?.();
+          } catch {}
+          return new Promise(() => {});
+        }
+        if (
+          res.headers.has("x-rsc-redirect") ||
+          res.status === 204 ||
+          res.status === 205 ||
+          res.status === 304
+        ) {
+          return res;
+        }
+        const ct = (res.headers.get("content-type") || "").toLowerCase();
+        if (isStaticExportMode() && (!res.ok || ct.includes("text/html"))) {
+          return res;
+        }
+        if (
+          !res.ok &&
+          res.status >= 500 &&
+          !ct.includes("text/x-component") &&
+          res.headers.get("x-dinou-has-error") !== "true"
+        ) {
+          return res;
+        }
+        return res.arrayBuffer().then((buf) => {
+          if (isStaticExportUnloading()) {
+            return new Promise(() => {});
+          }
+          const bufferedHeaders = new Headers(res.headers);
+          bufferedHeaders.delete("content-encoding");
+          bufferedHeaders.delete("content-length");
+          const bufferedRes = new Response(buf, {
+            status: res.status,
+            statusText: res.statusText,
+            headers: bufferedHeaders,
+          });
+          bufferedRes.__dinouBuffered = true;
+          return bufferedRes;
+        });
+      })
+      .catch((err) => {
+        if (
+          isInitialHydration &&
+          !isStaticExportUnloading() &&
+          isNavigationAbortError(err) &&
+          retryIdx < INITIAL_HYDRATION_RETRY_DELAYS.length
+        ) {
+          const delayMs = INITIAL_HYDRATION_RETRY_DELAYS[retryIdx];
+          return new Promise((resolve) => setTimeout(resolve, delayMs)).then(() =>
+            isStaticExportUnloading() ? new Promise(() => {}) : attempt(retryIdx + 1)
+          );
+        }
+        throw err;
+      });
   return attempt(0);
 };
 
@@ -986,9 +1037,18 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
       },
       myNavSignal
     );
+  const shouldBufferStaticInitialPage = Boolean(
+    isInitialHydration &&
+      !version &&
+      (staticExport || (typeof window !== "undefined" && window.__DINOU_USE_STATIC__))
+  );
   const fetchPromise = inlineRes
     ? Promise.resolve(inlineRes)
-    : fetchWithInitialHydrationRetry(fetchPageOnce, isInitialHydration)
+    : fetchWithInitialHydrationRetry(
+        fetchPageOnce,
+        isInitialHydration,
+        shouldBufferStaticInitialPage
+      )
         .then((res) => {
         if (isStaticExportUnloading() || isSuperseded()) {
           deleteOwnPageCacheEntry();
@@ -1029,7 +1089,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         }
         if (staticExport) {
           untrackActiveNavEntry();
-          return bufferStaticExportResponse(res);
+          return res.__dinouBuffered ? res : bufferStaticExportResponse(res);
         }
         const contentType = (res.headers.get("content-type") || "").toLowerCase();
         if (
@@ -1060,6 +1120,10 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           res.headers.get("x-dinou-cache-mode"),
           res.headers.get("x-dinou-revalidate")
         );
+        if (res.__dinouBuffered) {
+          untrackActiveNavEntry();
+          return res;
+        }
         return wrapAbortSafeResponse(res, untrackActiveNavEntry);
       }, (err) => {
         if (isStaticExportUnloading() || isSuperseded()) {
@@ -1189,9 +1253,18 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0, isPrefetch = 
       },
       myLayoutNavSignal
     );
+  const shouldBufferStaticInitialLayout = Boolean(
+    isInitialHydration &&
+      !version &&
+      (staticExport || (typeof window !== "undefined" && window.__DINOU_USE_STATIC__))
+  );
   const fetchPromise = inlineRes
     ? Promise.resolve(inlineRes)
-    : fetchWithInitialHydrationRetry(fetchLayoutOnce, isInitialHydration)
+    : fetchWithInitialHydrationRetry(
+        fetchLayoutOnce,
+        isInitialHydration,
+        shouldBufferStaticInitialLayout
+      )
         .then(
         (res) => {
           if (isStaticExportUnloading() || isLayoutSuperseded()) {
@@ -1228,7 +1301,7 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0, isPrefetch = 
           }
           if (staticExport) {
             untrackActiveLayoutNavEntry();
-            return bufferStaticExportResponse(res);
+            return res.__dinouBuffered ? res : bufferStaticExportResponse(res);
           }
           const layoutContentType = (res.headers.get("content-type") || "").toLowerCase();
           if (
@@ -1264,6 +1337,10 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0, isPrefetch = 
             res.headers.get("x-dinou-cache-mode"),
             res.headers.get("x-dinou-revalidate")
           );
+          if (res.__dinouBuffered) {
+            untrackActiveLayoutNavEntry();
+            return res;
+          }
           return wrapAbortSafeResponse(res, untrackActiveLayoutNavEntry);
         },
         (err) => {
