@@ -88,6 +88,19 @@ jobs:
           - { id: deno,       name: Deno,              build: 'build:deno',       start: 'npm run start:deno',           start_bundler: false, deno: true,  bun: false }
           - { id: bun,        name: Bun,               build: 'build:bun',        start: 'npm run start:bun',            start_bundler: true,  deno: false, bun: true  }
           - { id: bun-pure,   name: Bun Pure,          build: 'build:bun:pure',   start: 'npm run start:bun',            start_bundler: true,  deno: false, bun: true  }
+        include:
+          - os: ubuntu-24.04
+            bundler: esbuild
+            runtime: { id: bun-pure-compile, name: Bun Pure Compile, build: 'build:bun:pure:compile', start: 'npm run start:bun:compile',  start_bundler: false, deno: false, bun: true  }
+          - os: windows-latest
+            bundler: esbuild
+            runtime: { id: bun-pure-compile, name: Bun Pure Compile, build: 'build:bun:pure:compile', start: 'npm run start:bun:compile',  start_bundler: false, deno: false, bun: true  }
+          - os: ubuntu-24.04
+            bundler: esbuild
+            runtime: { id: deno-compile,     name: Deno Compile,     build: 'build:deno:compile',     start: 'npm run start:deno:compile', start_bundler: false, deno: true,  bun: false }
+          - os: windows-latest
+            bundler: esbuild
+            runtime: { id: deno-compile,     name: Deno Compile,     build: 'build:deno:compile',     start: 'npm run start:deno:compile', start_bundler: false, deno: true,  bun: false }
 
     steps:
       - name: Checkout repository
