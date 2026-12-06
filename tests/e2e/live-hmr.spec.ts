@@ -340,21 +340,21 @@ test.describe("🔥 Series Z — Phase 1 — Stage 4 (Check #Z4): Real-Browser L
         );
         await expect(page.getByTestId("z4-client-count")).toHaveText("42");
 
-        // 3. CSS Module live edit: (3A) color value change + (3B) class export rename verified via getComputedStyle()
-        await expect
-          .poll(async () =>
-            page.getByTestId("z4-css-box").evaluate((el) => getComputedStyle(el).color)
-          )
-          .toBe("rgb(255, 0, 0)");
+        // 3. CSS Module live edit: (3A) color value change + (3B) class export rename verified via computed CSS
+        // Use Playwright's web-first `toHaveCSS` (navigation-safe across full HMR reloads triggered by class renames;
+        // raw `expect.poll(() => locator.evaluate(...))` aborts immediately on `Execution context was destroyed`).
+        await expect(page.getByTestId("z4-css-box")).toHaveCSS(
+          "color",
+          "rgb(255, 0, 0)",
+          { timeout: 15000 }
+        );
 
         writeFileWithFreshMtime(cssPath, `.box {\n  color: rgb(0, 128, 0);\n}\n`);
-        await expect
-          .poll(
-            async () =>
-              page.getByTestId("z4-css-box").evaluate((el) => getComputedStyle(el).color),
-            { timeout: 30000 }
-          )
-          .toBe("rgb(0, 128, 0)");
+        await expect(page.getByTestId("z4-css-box")).toHaveCSS(
+          "color",
+          "rgb(0, 128, 0)",
+          { timeout: 30000 }
+        );
 
         // 3B: Rename class `.box` -> `.boxRenamed` and update `page.tsx`
         writeFileWithFreshMtime(
@@ -365,13 +365,11 @@ test.describe("🔥 Series Z — Phase 1 — Stage 4 (Check #Z4): Real-Browser L
           pagePath,
           fs.readFileSync(pagePath, "utf8").replace("styles.box", "styles.boxRenamed")
         );
-        await expect
-          .poll(
-            async () =>
-              page.getByTestId("z4-css-box").evaluate((el) => getComputedStyle(el).color),
-            { timeout: 30000 }
-          )
-          .toBe("rgb(12, 34, 56)");
+        await expect(page.getByTestId("z4-css-box")).toHaveCSS(
+          "color",
+          "rgb(12, 34, 56)",
+          { timeout: 30000 }
+        );
 
         // 4. "use server" live edit: invoke initial action -> edit return value & add brand-new export -> invoke BOTH!
         // Note: CSS Module class renames and new Server Function exports trigger full HMR reloads.
