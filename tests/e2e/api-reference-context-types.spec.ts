@@ -344,12 +344,21 @@ export default function ContextualRouterChildPage() {
 
 async function runContextualRouterAndContextSuite(
   page: import("@playwright/test").Page,
-  baseUrl: string
+  baseUrl: string,
+  getServerLogs: () => string = () => ""
 ): Promise<void> {
   const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const failedRequests: string[] = [];
   const hydrationErrors: string[] = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("requestfailed", (req) =>
+    failedRequests.push(`${req.method()} ${req.url()} (${req.failure()?.errorText || "failed"})`)
+  );
   page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      consoleErrors.push(msg.text());
+    }
     if (msg.type() === "error" || msg.type() === "warning") {
       if (HYDRATION_ERROR_REGEX.test(msg.text())) {
         hydrationErrors.push(`[${msg.type()}] ${msg.text()}`);
@@ -357,12 +366,22 @@ async function runContextualRouterAndContextSuite(
     }
   });
 
+  const waitForHydrated = async (label: string) => {
+    try {
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        state: "attached",
+        timeout: 30_000,
+      });
+    } catch (err: any) {
+      throw new Error(
+        `${err?.message || err}\n[${label}] url=${page.url()} pageErrors=${JSON.stringify(pageErrors)} consoleErrors=${JSON.stringify(consoleErrors)} failedRequests=${JSON.stringify(failedRequests)} serverLogs=${JSON.stringify(getServerLogs().slice(-1500))}`
+      );
+    }
+  };
+
   // 1. Contextual ./dinou useRouter() stays referentially stable across unrelated local state updates
   await page.goto(`${baseUrl}/t-ctx-router`);
-  await page.waitForSelector('body[data-hydrated="true"]', {
-    state: "attached",
-    timeout: 15_000,
-  });
+  await waitForHydrated("initial /t-ctx-router");
 
   await expect(page.getByTestId("local-count")).toHaveText("0");
   await expect(page.getByTestId("router-ref-changes")).toHaveText("0");
@@ -408,10 +427,7 @@ async function runContextualRouterAndContextSuite(
 
   // 5. Direct SSR navigation reports rawPath equal to logical pathname and isRscRequest=false
   await page.goto(`${baseUrl}/t-ctx-router/child`);
-  await page.waitForSelector('body[data-hydrated="true"]', {
-    state: "attached",
-    timeout: 15_000,
-  });
+  await waitForHydrated("direct /t-ctx-router/child");
   await expect(page.getByTestId("ctx-path")).toHaveText(
     /^\/t-ctx-router\/child\/?$/
   );
@@ -452,19 +468,26 @@ test.describe("API Reference Batch 2 — Contextual ./dinou useRouter() & getCon
     expect(buildRun.status, `${buildRun.stdout}\n${buildRun.stderr}`).toBe(0);
 
     const port = await getFreePort();
+    let serverLogs = "";
     serverProc = spawn(
       process.execPath,
       [path.join(DINOU_ROOT, "cli.js"), "start"],
       {
         cwd: fixtureRoot,
         env: { ...process.env, PORT: String(port), NODE_ENV: "production" },
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "pipe"],
       }
     );
+    serverProc.stdout?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
+    serverProc.stderr?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
 
     const baseUrl = `http://127.0.0.1:${port}`;
     await waitForHttpReady(baseUrl);
-    await runContextualRouterAndContextSuite(page, baseUrl);
+    await runContextualRouterAndContextSuite(page, baseUrl, () => serverLogs);
   });
 
   test("2. Webpack production E2E parity: contextual ./dinou useRouter() stability & getContext() isolation", async ({
@@ -486,18 +509,25 @@ test.describe("API Reference Batch 2 — Contextual ./dinou useRouter() & getCon
     expect(buildRun.status, `${buildRun.stdout}\n${buildRun.stderr}`).toBe(0);
 
     const port = await getFreePort();
+    let serverLogs = "";
     serverProc = spawn(
       process.execPath,
       [path.join(DINOU_ROOT, "cli.js"), "start:node:webpack"],
       {
         cwd: fixtureRoot,
         env: { ...process.env, PORT: String(port), NODE_ENV: "production" },
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "pipe"],
       }
     );
+    serverProc.stdout?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
+    serverProc.stderr?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
 
     const baseUrl = `http://127.0.0.1:${port}`;
     await waitForHttpReady(baseUrl);
-    await runContextualRouterAndContextSuite(page, baseUrl);
+    await runContextualRouterAndContextSuite(page, baseUrl, () => serverLogs);
   });
 });

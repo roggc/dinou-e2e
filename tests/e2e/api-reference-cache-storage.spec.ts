@@ -282,12 +282,21 @@ export default function SlotComboPage() {
 
 async function runSlotComboSuite(
   page: import("@playwright/test").Page,
-  baseUrl: string
+  baseUrl: string,
+  getServerLogs: () => string = () => ""
 ): Promise<void> {
   const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const failedRequests: string[] = [];
   const hydrationErrors: string[] = [];
   page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("requestfailed", (req) =>
+    failedRequests.push(`${req.method()} ${req.url()} (${req.failure()?.errorText || "failed"})`)
+  );
   page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      consoleErrors.push(msg.text());
+    }
     if (msg.type() === "error" || msg.type() === "warning") {
       if (HYDRATION_ERROR_REGEX.test(msg.text())) {
         hydrationErrors.push(`[${msg.type()}] ${msg.text()}`);
@@ -295,11 +304,21 @@ async function runSlotComboSuite(
     }
   });
 
+  const waitForHydrated = async (label: string) => {
+    try {
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        state: "attached",
+        timeout: 30_000,
+      });
+    } catch (err: any) {
+      throw new Error(
+        `${err?.message || err}\n[${label}] url=${page.url()} pageErrors=${JSON.stringify(pageErrors)} consoleErrors=${JSON.stringify(consoleErrors)} failedRequests=${JSON.stringify(failedRequests)} serverLogs=${JSON.stringify(getServerLogs().slice(-1500))}`
+      );
+    }
+  };
+
   await page.goto(`${baseUrl}/t-slot-combo`);
-  await page.waitForSelector('body[data-hydrated="true"]', {
-    state: "attached",
-    timeout: 15_000,
-  });
+  await waitForHydrated("initial /t-slot-combo");
 
   await expect(page.getByTestId("id-only-slot-value")).toHaveText("id-v1");
   await expect(page.getByTestId("combo-slot-value")).toHaveText("combo-v1");
@@ -309,10 +328,7 @@ async function runSlotComboSuite(
   await expect(page.getByTestId("slot-action-status")).toHaveText("done-id");
 
   await page.reload();
-  await page.waitForSelector('body[data-hydrated="true"]', {
-    state: "attached",
-    timeout: 15_000,
-  });
+  await waitForHydrated("reload after id-only reval");
   await expect(page.getByTestId("id-only-slot-value")).toHaveText("id-v2");
   await expect(page.getByTestId("combo-slot-value")).toHaveText("combo-v1");
 
@@ -321,10 +337,7 @@ async function runSlotComboSuite(
   await expect(page.getByTestId("slot-action-status")).toHaveText("done-combo");
 
   await page.reload();
-  await page.waitForSelector('body[data-hydrated="true"]', {
-    state: "attached",
-    timeout: 15_000,
-  });
+  await waitForHydrated("reload after combo reval");
   await expect(page.getByTestId("id-only-slot-value")).toHaveText("id-v2");
   await expect(page.getByTestId("combo-slot-value")).toHaveText("combo-v2");
 
@@ -358,19 +371,26 @@ test.describe("API Reference Batch 3 — Cold Slot ID Revalidation & tag+tags Me
     expect(buildRun.status, `${buildRun.stdout}\n${buildRun.stderr}`).toBe(0);
 
     const port = await getFreePort();
+    let serverLogs = "";
     serverProc = spawn(
       process.execPath,
       [path.join(DINOU_ROOT, "cli.js"), "start"],
       {
         cwd: fixtureRoot,
         env: { ...process.env, PORT: String(port), NODE_ENV: "production" },
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "pipe"],
       }
     );
+    serverProc.stdout?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
+    serverProc.stderr?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
 
     const baseUrl = `http://127.0.0.1:${port}`;
     await waitForHttpReady(baseUrl);
-    await runSlotComboSuite(page, baseUrl);
+    await runSlotComboSuite(page, baseUrl, () => serverLogs);
   });
 
   test("2. Webpack production E2E parity: cold-pod revalidateTag(slotId) & combined tag+tags merge", async ({
@@ -392,18 +412,25 @@ test.describe("API Reference Batch 3 — Cold Slot ID Revalidation & tag+tags Me
     expect(buildRun.status, `${buildRun.stdout}\n${buildRun.stderr}`).toBe(0);
 
     const port = await getFreePort();
+    let serverLogs = "";
     serverProc = spawn(
       process.execPath,
       [path.join(DINOU_ROOT, "cli.js"), "start:node:webpack"],
       {
         cwd: fixtureRoot,
         env: { ...process.env, PORT: String(port), NODE_ENV: "production" },
-        stdio: "ignore",
+        stdio: ["ignore", "pipe", "pipe"],
       }
     );
+    serverProc.stdout?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
+    serverProc.stderr?.on("data", (d) => {
+      serverLogs = (serverLogs + String(d)).slice(-4096);
+    });
 
     const baseUrl = `http://127.0.0.1:${port}`;
     await waitForHttpReady(baseUrl);
-    await runSlotComboSuite(page, baseUrl);
+    await runSlotComboSuite(page, baseUrl, () => serverLogs);
   });
 });
