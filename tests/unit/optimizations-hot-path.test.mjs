@@ -733,7 +733,7 @@ test("OPT-5: getDiscoveredLayouts() caches permanently in production, pre-serial
     assert.equal(stringifyCalls, 2);
     assert.equal(aotJson3, origStringify(aotLayoutsB));
 
-    // 4. handlePprResume uses getDiscoveredLayoutsJson() without re-stringifying and produces byte-for-byte identical script
+    // 4. handlePprResume omits inline window.__DINOU_LAYOUTS__ (bundled in client dinou-layouts.js since v10.0.14)
     stringifyCalls = 0;
     const pprRes = await pprMod.handlePprResume({
       reqPath: "/alpha",
@@ -749,16 +749,19 @@ test("OPT-5: getDiscoveredLayouts() caches permanently in production, pre-serial
       metadata: { status: 200, ppr: true, holes: [] },
       isDevelopment: false,
       getDiscoveredLayouts: () => {
-        throw new Error("handlePprResume should prefer getDiscoveredLayoutsJson over getDiscoveredLayouts");
+        throw new Error("handlePprResume should not invoke getDiscoveredLayouts for HTML injection");
       },
-      getDiscoveredLayoutsJson: handlerMod.getDiscoveredLayoutsJson,
+      getDiscoveredLayoutsJson: () => {
+        throw new Error("handlePprResume should not inject window.__DINOU_LAYOUTS__ inline");
+      },
       createRequestContext: () => ({}),
       copyCustomContextProperties: () => {},
     });
     const pprHtml = await pprRes.text();
-    assert.ok(
-      pprHtml.includes(`<script>window.__DINOU_LAYOUTS__=${origStringify(aotLayoutsB)};</script>`),
-      "handlePprResume must embed byte-for-byte identical window.__DINOU_LAYOUTS__ bootstrap script"
+    assert.equal(
+      pprHtml.includes("window.__DINOU_LAYOUTS__"),
+      false,
+      "handlePprResume must not inject window.__DINOU_LAYOUTS__ inline into HTML"
     );
 
     // 5. DEV mode preserves 1000ms TTL discovery refresh & updates JSON

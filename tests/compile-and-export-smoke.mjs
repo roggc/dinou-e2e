@@ -36,28 +36,35 @@ function assertHeadImportmapOrder(html, label, { expectOgImage = false } = {}) {
   }
   const headHtml = html.slice(headOpen, headClose);
   const matches = html.match(/<script\s+type="importmap">/g) || [];
-  if (matches.length !== 1) {
+  if (matches.length > 1) {
     throw new Error(
-      `[Smoke] ${label} expected exactly 1 importmap tag in esbuild build, got ${matches.length}`
+      `[Smoke] ${label} expected <= 1 importmap tag, got ${matches.length}`
     );
   }
-  const importMapIdx = headHtml.indexOf('<script type="importmap">');
-  if (importMapIdx === -1) {
-    throw new Error(`[Smoke] ${label} importmap must live strictly inside <head>`);
-  }
-  if (expectOgImage) {
-    const ogIdx = headHtml.indexOf("og:image");
-    if (ogIdx === -1 || ogIdx >= importMapIdx) {
+  if (matches.length === 1) {
+    const importMapIdx = headHtml.indexOf('<script type="importmap">');
+    if (importMapIdx === -1) {
+      throw new Error(`[Smoke] ${label} importmap must live strictly inside <head>`);
+    }
+    if (expectOgImage) {
+      const ogIdx = headHtml.indexOf("og:image");
+      if (ogIdx === -1 || ogIdx >= importMapIdx) {
+        throw new Error(
+          `[Smoke] ${label} og:image must appear inside <head> before <script type="importmap">`
+        );
+      }
+    }
+    const firstPreload = headHtml.search(/<link\b[^>]*\brel="modulepreload"/i);
+    if (firstPreload !== -1 && importMapIdx >= firstPreload) {
       throw new Error(
-        `[Smoke] ${label} og:image must appear inside <head> before <script type="importmap">`
+        `[Smoke] ${label} <script type="importmap"> must appear before <link rel="modulepreload">`
       );
     }
-  }
-  const firstPreload = headHtml.search(/<link\b[^>]*\brel="modulepreload"/i);
-  if (firstPreload !== -1 && importMapIdx >= firstPreload) {
-    throw new Error(
-      `[Smoke] ${label} <script type="importmap"> must appear before <link rel="modulepreload">`
-    );
+  } else if (expectOgImage) {
+    const ogIdx = headHtml.indexOf("og:image");
+    if (ogIdx === -1) {
+      throw new Error(`[Smoke] ${label} og:image must appear inside <head>`);
+    }
   }
 }
 

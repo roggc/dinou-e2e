@@ -445,37 +445,23 @@ export default function HomePage() {
 
       const importMapMatches =
         indexHtml.match(/<script\s+type="importmap">/g) || [];
-      if (bundler === "webpack") {
-        assert.equal(
-          importMapMatches.length,
-          0,
-          "[webpack] must not emit importmap"
-        );
-      } else {
-        assert.equal(
-          importMapMatches.length,
-          1,
-          `[${bundler}] must emit exactly 1 importmap tag`
-        );
-        const importMapIdx = headHtml.indexOf('<script type="importmap">');
-        assert.ok(
-          importMapIdx > -1,
-          `[${bundler}] importmap must live strictly inside <head>`
-        );
-        const ogImageIdx = headHtml.indexOf("og:image");
-        const titleIdx = headHtml.indexOf("<title>");
-        assert.ok(ogImageIdx > -1 && ogImageIdx < importMapIdx, `[${bundler}] og:image must appear before importmap`);
-        assert.ok(titleIdx > -1 && titleIdx < importMapIdx, `[${bundler}] <title> must appear before importmap`);
-        const firstModulePreload = headHtml.search(
-          /<link\b[^>]*\brel="modulepreload"/i
-        );
-        if (firstModulePreload !== -1) {
-          assert.ok(
-            importMapIdx < firstModulePreload,
-            `[${bundler}] importmap must precede <link rel="modulepreload">`
-          );
-        }
-      }
+      assert.equal(
+        importMapMatches.length,
+        0,
+        `[${bundler}] must prune redundant importmap when all chunk IDs are resolved URLs`
+      );
+      const ogImageIdx = headHtml.indexOf("og:image");
+      const titleIdx = headHtml.indexOf("<title>");
+      assert.ok(ogImageIdx > -1, `[${bundler}] og:image must appear inside <head>`);
+      assert.ok(titleIdx > -1, `[${bundler}] <title> must appear inside <head>`);
+      assert.ok(
+        indexHtml.includes("window.__DINOU_INLINE_RSC__=true"),
+        `[${bundler}] SSG index.html must embed inline RSC`
+      );
+      assert.ok(
+        !indexHtml.includes("window.__DINOU_LAYOUTS__"),
+        `[${bundler}] SSG index.html must not inline window.__DINOU_LAYOUTS__`
+      );
       assert.ok(
         indexHtml.includes("Hola — Dinou 🚀"),
         `[${bundler}] UTF-8 body content must remain intact`

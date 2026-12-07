@@ -42,6 +42,7 @@ import {
   filterEscapedClientManifest,
 } from "../core/resolve-contextual-dinou.js";
 import { discoverLayoutsFromFs, sortEntriesByName } from "../core/discover-layouts.js";
+import { buildImportMapHtml } from "../core/import-map.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -348,84 +349,10 @@ export async function bundleDualEngine(options = {}) {
     manifestInlines += `\nglobalThis.__DINOU_ASSET_MANIFEST__ = {};\n`;
   }
 
-  let importMapHtml = "";
-  if (!isWebpackBuild && Object.keys(parsedClientManifest).length > 0) {
-    const imports = {};
-    const moduleBasePath = pathToFileURL(projectRoot).href + "/";
-    const moduleBasePathLower = moduleBasePath.replace(
-      /^file:\/\/\/([a-zA-Z]):/,
-      (_, d) => `file:///${d.toLowerCase()}:`
-    );
-    const moduleBasePathUpper = moduleBasePath.replace(
-      /^file:\/\/\/([a-zA-Z]):/,
-      (_, d) => `file:///${d.toUpperCase()}:`
-    );
-
-    for (const [key, val] of Object.entries(parsedClientManifest)) {
-      let specifier = key;
-      if (specifier.startsWith(moduleBasePathUpper)) {
-        specifier = specifier.slice(moduleBasePathUpper.length);
-      } else if (specifier.startsWith(moduleBasePathLower)) {
-        specifier = specifier.slice(moduleBasePathLower.length);
-      }
-      const hashIdx = specifier.indexOf("#");
-      if (hashIdx !== -1) {
-        specifier = specifier.slice(0, hashIdx);
-      }
-      imports[specifier] = val.id;
-
-      const srcIdx = key.indexOf("/src/");
-      if (srcIdx !== -1) {
-        const srcRel = "src/" + key.slice(srcIdx + 5).split("#")[0];
-        imports[srcRel] = val.id;
-        imports["/" + srcRel] = val.id;
-        imports["./" + srcRel] = val.id;
-      }
-      const dinouIdx = key.lastIndexOf("/dinou/");
-      if (dinouIdx !== -1) {
-        const dinouRel = "dinou/" + key.slice(dinouIdx + 7).split("#")[0];
-        imports[dinouRel] = val.id;
-        imports["/" + dinouRel] = val.id;
-        imports["./" + dinouRel] = val.id;
-      }
-    }
-
-    if (linkChunkId) {
-      imports["dinou/core/link.jsx"] = linkChunkId;
-      imports["dinou/core/link"] = linkChunkId;
-      imports["/dinou/core/link.jsx"] = linkChunkId;
-      imports["./dinou/core/link.jsx"] = linkChunkId;
-      for (const lp of candidateLinkPaths) {
-        for (const u of generateAllUrlVariants(lp)) {
-          imports[u] = linkChunkId;
-        }
-      }
-    }
-    if (redirectChunkId) {
-      imports["dinou/core/client-redirect.jsx"] = redirectChunkId;
-      imports["dinou/core/client-redirect"] = redirectChunkId;
-      imports["/dinou/core/client-redirect.jsx"] = redirectChunkId;
-      imports["./dinou/core/client-redirect.jsx"] = redirectChunkId;
-      for (const rp of candidateRedirectPaths) {
-        for (const u of generateAllUrlVariants(rp)) {
-          imports[u] = redirectChunkId;
-        }
-      }
-    }
-    if (slotChunkId) {
-      imports["dinou/core/slot.js"] = slotChunkId;
-      imports["dinou/core/slot"] = slotChunkId;
-      imports["/dinou/core/slot.js"] = slotChunkId;
-      imports["./dinou/core/slot.js"] = slotChunkId;
-      for (const sp of candidateSlotPaths) {
-        for (const u of generateAllUrlVariants(sp)) {
-          imports[u] = slotChunkId;
-        }
-      }
-    }
-
-    importMapHtml = `<script type="importmap">{"imports":${JSON.stringify(imports)}}</script>`;
-  }
+  const importMapHtml = buildImportMapHtml({
+    parsedClientManifest,
+    isWebpackBuild,
+  });
 
   manifestInlines += `\nglobalThis.__DINOU_IMPORT_MAP_HTML__ = ${JSON.stringify(importMapHtml)};\n`;
 
