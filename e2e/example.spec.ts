@@ -8319,7 +8319,9 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       }
 
       // 6b. Browser hydration (zero #418) + post-hydration sync + SPA soft navigation
-      await page.goto("/t-new-ppr/search-params?q=alpha&tab=docs");
+      await page.goto("/t-new-ppr/search-params?q=alpha&tab=docs", {
+        waitUntil: "networkidle",
+      });
       await page.waitForSelector('body[data-hydrated="true"]', { timeout: 15000 });
       const spPageRoot = page.getByTestId("sp-ppr-page-root");
 
@@ -8331,8 +8333,19 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(spPageRoot.getByTestId("sp-nodynamic-rsc-resolved")).toContainText("noDynamicRsc:q=alpha");
       await expect(spPageRoot.getByTestId("sp-async-hole-rsc-q")).toHaveText("asyncHoleRsc:q=alpha");
 
-      await spPageRoot.getByTestId("sp-client-shell-inc").click();
-      await expect(spPageRoot.getByTestId("sp-client-shell-clicks")).toHaveText("1");
+      // ClientShellSearchWidget lives inside its own <Suspense> boundary (lazy Webpack chunk in dev),
+      // so ensure the boundary's selective hydration has attached its click handler before continuing.
+      await expect(async () => {
+        const cur = (
+          await spPageRoot.getByTestId("sp-client-shell-clicks").textContent()
+        )?.trim();
+        if (cur === "0") {
+          await spPageRoot.getByTestId("sp-client-shell-inc").click();
+        }
+        await expect(spPageRoot.getByTestId("sp-client-shell-clicks")).toHaveText("1", {
+          timeout: 1500,
+        });
+      }).toPass({ timeout: 15000 });
 
       await spPageRoot.getByTestId("sp-client-shell-nav").click();
       await expect(page).toHaveURL(/\/t-new-ppr\/search-params\?q=updated&tab=settings/);
