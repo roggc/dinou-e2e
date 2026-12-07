@@ -275,11 +275,21 @@ export async function bundleDualEngine(options = {}) {
     }
   }
 
+  const getSafeFallbackClientId = (compPath) => {
+    const resolved = path.resolve(compPath);
+    const rel = path.relative(projectRoot, resolved).replace(/\\/g, "/");
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      return `file:///${rel}`;
+    }
+    return `file:///${path.basename(resolved)}`;
+  };
+
   for (const comp of clientComponents) {
     const fileUrl = pathToFileURL(comp).href;
     const fileUrlLower = fileUrl.replace(/file:\/\/\/([a-zA-Z]):/, (m, d) => "file:///" + d.toLowerCase() + ":");
     const fileUrlUpper = fileUrl.replace(/file:\/\/\/([a-zA-Z]):/, (m, d) => "file:///" + d.toUpperCase() + ":");
     const compResolved = path.resolve(comp);
+    const safeFallbackId = getSafeFallbackClientId(compResolved);
     const isCoreLink = candidateLinkPaths.has(compResolved);
     const isCoreRedirect = candidateRedirectPaths.has(compResolved);
     const isCoreSlot = candidateSlotPaths.has(compResolved);
@@ -304,7 +314,7 @@ export async function bundleDualEngine(options = {}) {
           name: "default",
         };
       } else {
-        normalizedManifest[fileUrlLower] = { id: fileUrlLower, chunks: [], name: "*" };
+        normalizedManifest[fileUrlLower] = { id: safeFallbackId, chunks: [], name: "*" };
       }
     }
     if (!normalizedManifest[fileUrlUpper]) {
@@ -327,7 +337,7 @@ export async function bundleDualEngine(options = {}) {
           name: "default",
         };
       } else {
-        normalizedManifest[fileUrlUpper] = { id: fileUrlLower, chunks: [], name: "*" };
+        normalizedManifest[fileUrlUpper] = { id: safeFallbackId, chunks: [], name: "*" };
       }
     }
   }
@@ -442,7 +452,9 @@ globalThis.__DINOU_VFS__ = ${JSON.stringify(vfsSnapshot)};
       /file:\/\/\/([a-zA-Z]):/,
       (m, d) => "file:///" + (d === d.toLowerCase() ? d.toUpperCase() : d.toLowerCase()) + ":"
     );
+    const safeFallbackId = getSafeFallbackClientId(compPath);
     addClientModule(fileUrl, `mod_${index}`);
+    addClientModule(safeFallbackId, `mod_${index}`);
     if (altFileUrl !== fileUrl) {
       addClientModule(altFileUrl, `mod_${index}`);
     }
@@ -534,7 +546,9 @@ globalThis.__DINOU_VFS__ = ${JSON.stringify(vfsSnapshot)};
       /file:\/\/\/([a-zA-Z]):/,
       (m, d) => "file:///" + (d === d.toLowerCase() ? d.toUpperCase() : d.toLowerCase()) + ":"
     );
+    const safeFallbackId = getSafeFallbackClientId(compPath);
     addModuleMap(fileUrl, `{ "*": { id: ${JSON.stringify(fileUrl)}, chunks: [], name: "*" } }`);
+    addModuleMap(safeFallbackId, `{ "*": { id: ${JSON.stringify(fileUrl)}, chunks: [], name: "*" } }`);
     if (altFileUrl !== fileUrl) {
       addModuleMap(altFileUrl, `{ "*": { id: ${JSON.stringify(fileUrl)}, chunks: [], name: "*" } }`);
     }

@@ -452,7 +452,10 @@ async function getJSX(
       const updatedSlots = {};
       for (const [slotName, slotValue] of Object.entries(slots)) {
         let updatedSlotElement;
-        const slotFilePath = slotValue?.slotPath || slotValue?.props?.__modulePath;
+        const slotFilePath =
+          slotValue?.slotPath ||
+          slotValue?.__modulePath ||
+          slotValue?.props?.__modulePath;
         const slotParams = slotValue?.slotParams || slotValue?.props?.params || dParams || {};
         const prevSlotIdCount = layoutSegmentStore.idCount;
         const prevSlotHoleCount = layoutSegmentStore.holeCount;
@@ -461,11 +464,13 @@ async function getJSX(
           if (slotValue && slotValue.slotPath) {
             const slotModule = await importModule(slotValue.slotPath);
             const Slot = slotModule.default ?? slotModule;
-            elementToRender = React.createElement(Slot, {
-              params: slotParams,
-              key: slotName,
+            elementToRender = {
+              ...React.createElement(Slot, {
+                params: slotParams,
+                key: slotName,
+              }),
               __modulePath: slotValue.slotPath,
-            });
+            };
           } else {
             elementToRender = slotValue;
           }

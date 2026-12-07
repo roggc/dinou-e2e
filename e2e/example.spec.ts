@@ -22331,7 +22331,14 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         const nextL1 = Math.max(baseL1, basePage) + 121;
         const nextPage = Math.max(baseL1, basePage) + 122;
 
-        // 2. Intercept & pause Tab A's initial hydration /____rsc_layout____ & /____rsc_page____ fetches!
+        // 2. Part A (Dinou 10.0.14): On static cached SSG HTML, inline RSC is embedded
+        //    atomically with the HTML, so Tab A makes ZERO /____rsc_* fetches during initial
+        //    hydration and is inherently immune to mid-hydration revalidation!
+        //    Part B (Fallback / Non-inline client): Strip inline RSC on Tab A's document response
+        //    to exercise the causal _old snapshot HTTP endpoints (/____rsc_layout____ &
+        //    /____rsc_page____ with ____build_id____) paused mid-hydration while Tab B advances
+        //    the server to V2!
+        let sawNativeInlineRsc = false;
         let sawLayoutRsc = false;
         let sawPageRsc = false;
         let resolveBothIntercepted!: () => void;
@@ -22341,6 +22348,28 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         let releaseGate!: () => void;
         const gatePromise = new Promise<void>((resolve) => {
           releaseGate = resolve;
+        });
+
+        await page.route("**/t-3d-cube/hs", async (route) => {
+          const req = route.request();
+          if (req.resourceType() !== "document") {
+            await route.continue();
+            return;
+          }
+          const resp = await route.fetch();
+          let body = await resp.text();
+          if (body.includes("window.__DINOU_INLINE_RSC__=true;")) {
+            sawNativeInlineRsc = true;
+            // Strip persisted inline RSC scripts so this tab exercises the causal _old
+            // network fetch hydration path with ____build_id____ under mid-hydration reval
+            body = body.replace(
+              /<script\b[^>]*>[^<]*(?:__DINOU_INLINE_RSC__|__DINOU_RSC_[LP]__|__DINOU_RSC_[LP]_DONE__|__DINOU_RSC_[LP]_CB__|__DINOU_(?:PAGE|LAYOUT)_(?:CACHE_MODE|REVALIDATE)__)[^<]*<\/script>/gi,
+              ""
+            );
+          }
+          const headers = { ...resp.headers() };
+          delete headers["content-length"];
+          await route.fulfill({ response: resp, body, headers });
         });
 
         const rscInterceptPattern = /\/____rsc_(layout|page)(?:_old)?(?:_static)?____/;
@@ -22367,6 +22396,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
             setTimeout(() => reject(new Error("Timed out waiting for Tab A initial RSC fetches")), 15000)
           ),
         ]);
+        expect(sawNativeInlineRsc).toBe(true);
 
         // 4. While Tab A is paused at T1, advance the server to T2 (V2) via Tab B!
         await tabB.evaluate(
@@ -22388,9 +22418,21 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         await expect(page.locator("#hs-l1-seq")).toHaveText(String(baseL1));
         await expect(page.locator("#hs-index-seq")).toHaveText(String(basePage));
 
-        // 6. Fresh Tab B reload immediately receives & hydrates V2 cleanly!
-        await tabB.reload();
-        await waitCubeReady(tabB);
+        // 6. Fresh Tab B reload immediately receives & hydrates V2 cleanly (via inline RSC with 0 extra fetches)!
+        const tabBRscFetches: string[] = [];
+        const onTabBReq = (req: any) => {
+          if (/\/____rsc_(layout|page)(?:_static)?____/.test(req.url())) {
+            tabBRscFetches.push(req.url());
+          }
+        };
+        tabB.on("request", onTabBReq);
+        try {
+          await tabB.reload();
+          await waitCubeReady(tabB);
+        } finally {
+          tabB.off("request", onTabBReq);
+        }
+        expect(tabBRscFetches).toEqual([]);
         await expect(tabB.locator("#hs-l1-seq")).toHaveText(String(nextL1));
         await expect(tabB.locator("#hs-index-seq")).toHaveText(String(nextPage));
 
@@ -22401,6 +22443,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         expect(tabBWatchers.routerWarnings).toEqual([]);
         expect(tabBWatchers.pageErrors).toEqual([]);
       } finally {
+        await page.unroute("**/t-3d-cube/hs").catch(() => {});
         await page.unroute(/\/____rsc_(layout|page)(?:_old)?(?:_static)?____/).catch(() => {});
         await tabB.close().catch(() => {});
       }
@@ -23082,6 +23125,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         await waitCubeReady(tabB);
         await expect(tabB.locator("#mis-causal-seq")).toHaveText("500");
 
+        let sawNativeInlineRsc = false;
         let resolveIntercepted!: () => void;
         const interceptedPromise = new Promise<void>((resolve) => {
           resolveIntercepted = resolve;
@@ -23089,6 +23133,28 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         let releaseGate!: () => void;
         const gatePromise = new Promise<void>((resolve) => {
           releaseGate = resolve;
+        });
+
+        await page.route("**/t-3d-cube/mid-isr-status-causal", async (route) => {
+          const req = route.request();
+          if (req.resourceType() !== "document") {
+            await route.continue();
+            return;
+          }
+          const resp = await route.fetch();
+          let body = await resp.text();
+          if (body.includes("window.__DINOU_INLINE_RSC__=true;")) {
+            sawNativeInlineRsc = true;
+            // Strip persisted inline RSC so Tab A exercises the causal _old network fetch
+            // path with ____build_id____ during a mid-ISR 200 -> 302 transition
+            body = body.replace(
+              /<script\b[^>]*>[^<]*(?:__DINOU_INLINE_RSC__|__DINOU_RSC_[LP]__|__DINOU_RSC_[LP]_DONE__|__DINOU_RSC_[LP]_CB__|__DINOU_(?:PAGE|LAYOUT)_(?:CACHE_MODE|REVALIDATE)__)[^<]*<\/script>/gi,
+              ""
+            );
+          }
+          const headers = { ...resp.headers() };
+          delete headers["content-length"];
+          await route.fulfill({ response: resp, body, headers });
         });
 
         await page.route(/\/____rsc_page(?:_old)?(?:_static)?____/, async (route) => {
@@ -23110,6 +23176,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
             setTimeout(() => reject(new Error("Timed out waiting for Tab A causal-static RSC fetch")), 15000)
           ),
         ]);
+        expect(sawNativeInlineRsc).toBe(true);
 
         // While Tab A is paused at T1, Tab B transitions /mid-isr-status-causal mid-ISR to redirect!
         await tabB.evaluate(
@@ -23140,6 +23207,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         expect(tabBWatchers.routerWarnings).toEqual([]);
         expect(tabBWatchers.pageErrors).toEqual([]);
       } finally {
+        await page.unroute("**/t-3d-cube/mid-isr-status-causal").catch(() => {});
         await page.unroute(/\/____rsc_page(?:_old)?(?:_static)?____/).catch(() => {});
         await tabB
           .evaluate(async () => {

@@ -43,6 +43,9 @@ const scrollCache = new Map();
 if (typeof window !== "undefined") {
   window.__DINOU_PAGE_CACHE__ = pageCache;
   window.__DINOU_LAYOUT_CACHE__ = layoutCache;
+  if (!Array.isArray(window.__DINOU_LAYOUTS__)) {
+    window.__DINOU_LAYOUTS__ = DINOU_LAYOUTS;
+  }
   window.__DINOU_SCROLL_CACHE__ = scrollCache;
 }
 
