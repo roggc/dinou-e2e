@@ -24918,6 +24918,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       // A3. Server Function res.redirect("/\\evil.example/pwn") clamps safely to "/" on same origin
       await page.getByTestId("z2-btn-sf-redirect-backslash").click();
       await expect(page).toHaveURL(new RegExp(`^${initialOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/$`));
+      await expect(page.getByTestId("z2-security-page")).toHaveCount(0, { timeout: 15000 });
 
       // A4. <ClientRedirect to="/\\evil.example/pwn" /> clamps safely to "/" on same origin
       await page.goto("/t-z-security");
@@ -24927,9 +24928,12 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       });
       await page.getByTestId("z2-btn-client-redirect-backslash").click();
       await expect(page).toHaveURL(new RegExp(`^${initialOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/$`));
+      await expect(page.getByTestId("z2-security-page")).toHaveCount(0, { timeout: 15000 });
 
       // B. SSR error.tsx boundary redacts raw secret in production & propagates digest safely
-      const crashRes = await page.goto("/t-z-security/crash");
+      const crashRes = await page.goto("/t-z-security/crash", {
+        waitUntil: "domcontentloaded",
+      });
       expect(crashRes?.status()).toBe(500);
       await expect(page.getByTestId("z2-crash-error-boundary")).toBeVisible({
         timeout: 15000,
