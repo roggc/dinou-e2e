@@ -157,6 +157,30 @@ async function safeApiGet(
   throw new Error(`Failed to GET ${url}`);
 }
 
+async function safeApiHead(
+  apiCtx: APIRequestContext,
+  url: string,
+  options?: Parameters<APIRequestContext["head"]>[1],
+  retries = 2
+) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await apiCtx.head(url, options);
+    } catch (err: any) {
+      const isSocketGlitch =
+        err?.message?.includes("ECONNRESET") ||
+        err?.message?.includes("socket hang up") ||
+        err?.code === "ECONNRESET";
+      if (isSocketGlitch && attempt < retries) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`Failed to HEAD ${url}`);
+}
+
 // =========================================================
 // GRUPO 2: Tests que requieren SSG completo (isReady = true)
 // =========================================================
@@ -26039,7 +26063,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           expect(homeHeaders["transfer-encoding"]).toBeUndefined();
         }
 
-        const headRes = await request.head("/", {
+        const headRes = await safeApiHead(request, "/", {
           headers: { "accept-encoding": "identity", connection: "close" },
         });
         expect(headRes.status()).toBe(200);
