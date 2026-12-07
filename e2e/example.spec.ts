@@ -25982,4 +25982,116 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       expect(pageErrors).toEqual([]);
     });
   });
+
+  // =========================================================================
+  // Dinou v10.0.14 Runtime & HTML Payload Guarantees (All Matrix Targets)
+  // =========================================================================
+  test.describe("⚡ Dinou v10.0.14: Inline RSC, Zero Importmap, Bundled Layouts & Content-Length", () => {
+    test("1. SSG (/) & no_layout (/t-importmap-head/no-layout-full): inline RSC with 0 extra hydration fetches, 0 importmap, 0 inline __DINOU_LAYOUTS__, bundled runtime layouts & Content-Length/HEAD", async ({
+      page,
+      request,
+    }) => {
+      // 1A. Raw HTTP HTML checks on / (layout + page) and /t-importmap-head/no-layout-full (no_layout)
+      const [homeRes, noLayoutRes] = await Promise.all([
+        safeApiGet(request, "/", {
+          headers: { "accept-encoding": "identity", connection: "close" },
+        }),
+        safeApiGet(request, "/t-importmap-head/no-layout-full", {
+          headers: { "accept-encoding": "identity", connection: "close" },
+        }),
+      ]);
+      expect(homeRes.status()).toBe(200);
+      expect(noLayoutRes.status()).toBe(200);
+
+      const rawHomeHtml = await homeRes.text();
+      const rawNoLayoutHtml = await noLayoutRes.text();
+
+      // Change 2: Zero redundant <script type="importmap"> across ALL runtimes, bundlers & dev/prod
+      expect(rawHomeHtml).not.toContain('<script type="importmap">');
+      expect(rawNoLayoutHtml).not.toContain('<script type="importmap">');
+
+      // Change 3: Zero inline window.__DINOU_LAYOUTS__ in HTML (bundled inside main.js instead)
+      expect(rawHomeHtml).not.toContain("window.__DINOU_LAYOUTS__");
+      expect(rawNoLayoutHtml).not.toContain("window.__DINOU_LAYOUTS__");
+
+      // Change 1: Inline RSC embedded in both SSG & SSR HTML (L+P for layout route, P-only for no_layout)
+      expect(rawHomeHtml).toMatch(/window\.__DINOU_INLINE_RSC__\s*=\s*true\s*;/);
+      expect(rawHomeHtml).toContain("__DINOU_RSC_L_DONE__=true");
+      expect(rawHomeHtml).toContain("__DINOU_RSC_P_DONE__=true");
+
+      expect(rawNoLayoutHtml).toMatch(/window\.__DINOU_INLINE_RSC__\s*=\s*true\s*;/);
+      expect(rawNoLayoutHtml).toContain("__DINOU_RSC_P_DONE__=true");
+      expect(rawNoLayoutHtml).not.toContain("__DINOU_RSC_L_DONE__=true");
+
+      // Change 4: Complete non-streaming SSG HTML sets exact Content-Length without chunked encoding + HEAD 0 bytes
+      if (isProd) {
+        const homeHeaders = homeRes.headers();
+        const homeCe = (homeHeaders["content-encoding"] || "").toLowerCase();
+        const homeBytes = Buffer.byteLength(rawHomeHtml, "utf8");
+        if (!isCloudflare && (!homeCe || homeCe === "identity")) {
+          expect(Number(homeHeaders["content-length"])).toBe(homeBytes);
+          expect(homeHeaders["transfer-encoding"]).toBeUndefined();
+        }
+
+        const headRes = await request.head("/", {
+          headers: { "accept-encoding": "identity", connection: "close" },
+        });
+        expect(headRes.status()).toBe(200);
+        expect((await headRes.body()).byteLength).toBe(0);
+        const headHeaders = headRes.headers();
+        const headCe = (headHeaders["content-encoding"] || "").toLowerCase();
+        if (!isCloudflare && (!headCe || headCe === "identity")) {
+          expect(Number(headHeaders["content-length"])).toBe(homeBytes);
+        }
+
+        // PPR safety invariant: persisted shell.html on disk must NEVER embed inline RSC or layouts
+        const pprShellPath = path.resolve(
+          ".dinou/dist2/t-3d-cube/http-head-headers/pure-ppr/shell.html"
+        );
+        if (!isCloudflare && !isDeno && fs.existsSync(pprShellPath)) {
+          const shellHtml = fs.readFileSync(pprShellPath, "utf8");
+          expect(shellHtml).not.toContain("window.__DINOU_INLINE_RSC__");
+          expect(shellHtml).not.toContain("window.__DINOU_LAYOUTS__");
+          expect(shellHtml).not.toContain('<script type="importmap">');
+        }
+      }
+
+      // 1B. Live browser hydration on / -> ZERO /____rsc_(layout|page)*____ fetches & bundled DINOU_LAYOUTS exposed
+      const rscFetches: string[] = [];
+      const trackRsc = (req: any) => {
+        if (/\/____rsc_(layout|page)(?:_static)?____/.test(req.url())) {
+          rscFetches.push(req.url());
+        }
+      };
+      page.on("request", trackRsc);
+      try {
+        await page.goto("/", { waitUntil: "networkidle" });
+        await page.waitForSelector('body[data-hydrated="true"]', { timeout: 15000 });
+        expect(
+          rscFetches,
+          `Expected 0 initial hydration RSC fetches on /, got: ${JSON.stringify(rscFetches)}`
+        ).toEqual([]);
+
+        const runtimeLayouts = await page.evaluate(() => (window as any).__DINOU_LAYOUTS__);
+        expect(Array.isArray(runtimeLayouts)).toBe(true);
+        expect(runtimeLayouts).toContain("!t-importmap-head/no-layout-full");
+        expect(runtimeLayouts).toContain("t-rigurous-hs");
+
+        // 1C. Live browser hydration on no_layout route -> ZERO RSC fetches + working client interactivity
+        rscFetches.length = 0;
+        await page.goto("/t-importmap-head/no-layout-full", { waitUntil: "networkidle" });
+        await page.waitForSelector('body[data-hydrated="true"]', { timeout: 15000 });
+        expect(
+          rscFetches,
+          `Expected 0 initial hydration RSC fetches on no_layout route, got: ${JSON.stringify(rscFetches)}`
+        ).toEqual([]);
+
+        await expect(page.getByTestId("importmap-count-val-nolayout")).toHaveText("Count:0");
+        await page.getByTestId("importmap-count-btn-nolayout").click();
+        await expect(page.getByTestId("importmap-count-val-nolayout")).toHaveText("Count:1");
+      } finally {
+        page.off("request", trackRsc);
+      }
+    });
+  });
 });
