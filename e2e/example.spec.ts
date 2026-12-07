@@ -18938,10 +18938,12 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           `Response #${i} missing live hole ${nextHoleStr}`
         ).toBe(true);
 
-        // Extract inline page RSC script payloads (__DINOU_RSC_P__.push(...))
-        const rscPushes = [...html.matchAll(/__DINOU_RSC_P__\|\|\[\]\)\.push\((.+?)\);/g)].map(
-          (m) => m[1]
-        );
+        // Extract inline page RSC script payloads (single-copy IIFE or legacy push format)
+        const rscPushes = [
+          ...html.matchAll(
+            /__DINOU_RSC_P__\|\|\[\]\)\.push\((?:c\);\}\)\((.+?)|(.+?))\);/g
+          ),
+        ].map((m) => m[1] || m[2]);
         expect(
           rscPushes.length,
           `Response #${i} missing inline __DINOU_RSC_P__ payload`

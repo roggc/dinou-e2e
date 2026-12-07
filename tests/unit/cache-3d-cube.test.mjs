@@ -1934,7 +1934,7 @@ for (let i = 0; i < bodies.length; i++) {
   const ssrVal = m[1];
   assert.ok(ssrVal === "100" || ssrVal === "741", "Unexpected SSR val " + ssrVal);
   assert.ok(html.includes('id="st-hole">742<'), "Missing live hole 742 in resp " + i);
-  const pushes = [...html.matchAll(/__DINOU_RSC_P__\\|\\|\\[\\]\\)\\.push\\((.+?)\\);/g)].map((x) => x[1]).join("\\n");
+  const pushes = [...html.matchAll(/__DINOU_RSC_P__\\|\\|\\[\\]\\)\\.push\\((?:c\\);\\}\\)\\((.+?)|(.+?))\\);/g)].map((x) => x[1] || x[2]).join("\\n");
   assert.ok(pushes.length > 0, "Missing inline __DINOU_RSC_P__ in resp " + i);
   if (ssrVal === "100") {
     assert.ok(pushes.includes("100") && !pushes.includes("741"), "Causal mismatch on stale resp " + i);

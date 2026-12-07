@@ -235,6 +235,59 @@ test("1. [Change 1] core/inline-rsc.js: XSS escaping, double-injection guard, re
   assert.ok(injected.includes("__DINOU_RSC_L_DONE__=true"));
   assert.ok(injected.includes("__DINOU_RSC_P__"));
   assert.ok(injected.includes("__DINOU_RSC_P_DONE__=true"));
+  assert.equal(
+    (injected.match(/LAYOUT_PAYLOAD/g) || []).length,
+    1,
+    "formatRscPushScript must serialize layout payload strictly ONCE (no duplication)"
+  );
+  assert.equal(
+    (injected.match(/alert\(1\)/g) || []).length,
+    1,
+    "formatRscPushScript must serialize page payload strictly ONCE (no duplication)"
+  );
+
+  // Verify runtime execution of formatRscPushScript both BEFORE and AFTER consumer hook is attached
+  const singlePushScript = inlineRscMod.formatRscPushScript("P", '0:"SINGLE_COPY_CHUNK"\n');
+  assert.equal(
+    (singlePushScript.match(/SINGLE_COPY_CHUNK/g) || []).length,
+    1,
+    "formatRscPushScript must contain payload strictly once"
+  );
+  const scriptBody = singlePushScript.replace(/^<script>/, "").replace(/<\/script>$/, "");
+  const fakeSelfBefore = {};
+  new Function("self", scriptBody)(fakeSelfBefore);
+  assert.deepEqual(
+    fakeSelfBefore.__DINOU_RSC_P__,
+    ['0:"SINGLE_COPY_CHUNK"\n'],
+    "Before consumer attaches, chunk must be queued into self.__DINOU_RSC_P__"
+  );
+  const streamedChunks = [];
+  const fakeSelfAfter = {
+    __DINOU_RSC_P__: [],
+    __DINOU_RSC_P_PUSH__(c) {
+      streamedChunks.push(c);
+    },
+  };
+  new Function("self", scriptBody)(fakeSelfAfter);
+  assert.deepEqual(
+    streamedChunks,
+    ['0:"SINGLE_COPY_CHUNK"\n'],
+    "After consumer attaches, chunk must go straight to __DINOU_RSC_P_PUSH__"
+  );
+  assert.deepEqual(
+    fakeSelfAfter.__DINOU_RSC_P__,
+    [],
+    "After consumer attaches, chunk must NOT also be duplicated into __DINOU_RSC_P__ array"
+  );
+
+  // Verify stripInlineRscFromHtmlString removes BOTH new IIFE format and legacy 10.0.14 push format
+  const legacyHtml =
+    '<!DOCTYPE html><html><body><script>window.__DINOU_INLINE_RSC__=true;window.__DINOU_RSC_P__=[];</script>' +
+    '<script>(self.__DINOU_RSC_P__=self.__DINOU_RSC_P__||[]).push("LEGACY_CHUNK");if(self.__DINOU_RSC_P_PUSH__)self.__DINOU_RSC_P_PUSH__("LEGACY_CHUNK");</script>' +
+    '<script>self.__DINOU_RSC_P_DONE__=true;if(self.__DINOU_RSC_P_CLOSE__)self.__DINOU_RSC_P_CLOSE__();</script>' +
+    '<main>Keep</main></body></html>';
+  const strippedLegacy = inlineRscMod.stripInlineRscFromHtmlString(legacyHtml);
+  assert.equal(strippedLegacy, "<!DOCTYPE html><html><body><main>Keep</main></body></html>");
   assert.ok(
     !injected.includes("</script><!--"),
     "Raw </script><!-- must be escaped inside inline RSC script"
