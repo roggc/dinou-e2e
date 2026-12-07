@@ -298,13 +298,10 @@ async function getErrorJSX(reqPath, query, error, isDevelopment = false, options
             if (slotValue && slotValue.slotPath) {
               const slotModule = await importModule(slotValue.slotPath);
               const Slot = slotModule.default ?? slotModule;
-              elementToRender = {
-                ...React.createElement(Slot, {
-                  params: slotParams,
-                  key: slotName,
-                }),
-                __modulePath: slotValue.slotPath,
-              };
+              elementToRender = React.createElement(Slot, {
+                params: slotParams,
+                key: slotName,
+              });
             } else {
               elementToRender = slotValue;
             }

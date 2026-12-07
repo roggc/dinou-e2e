@@ -259,13 +259,10 @@ async function renderSingleLayoutLevel(entry, options = {}) {
         if (slotValue && slotValue.slotPath) {
           const slotModule = await importModule(slotValue.slotPath);
           const Slot = slotModule.default ?? slotModule;
-          elementToRender = {
-            ...React.createElement(Slot, {
-              params: slotParams,
-              key: slotName,
-            }),
-            __modulePath: slotValue.slotPath,
-          };
+          elementToRender = React.createElement(Slot, {
+            params: slotParams,
+            key: slotName,
+          });
         } else {
           elementToRender = slotValue;
         }
@@ -774,13 +771,10 @@ async function spliceSingleLayoutOwnHoles(entry, storage, options = {}) {
           return null;
         }
       };
-      rawSlots[slotName] = {
-        ...React.createElement(SafeParallelSlot, {
-          params: slotParams,
-          key: slotName,
-        }),
-        __modulePath: slotValue.slotPath,
-      };
+      rawSlots[slotName] = React.createElement(SafeParallelSlot, {
+        params: slotParams,
+        key: slotName,
+      });
     } else {
       rawSlots[slotName] = slotValue;
     }

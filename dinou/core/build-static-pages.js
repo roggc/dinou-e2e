@@ -1243,13 +1243,10 @@ async function buildStaticPages(onProgress = null) {
                   if (slotValue && slotValue.slotPath) {
                     const slotModule = await importModule(slotValue.slotPath);
                     const Slot = slotModule.default ?? slotModule;
-                    elementToRender = {
-                      ...React.createElement(Slot, {
-                        params: slotParams,
-                        key: slotName,
-                      }),
-                      __modulePath: slotValue.slotPath,
-                    };
+                    elementToRender = React.createElement(Slot, {
+                      params: slotParams,
+                      key: slotName,
+                    });
                   } else {
                     elementToRender = {
                       ...slotValue,
@@ -1656,13 +1653,10 @@ async function buildStaticPage(reqPath, isDynamic = null) {
                   if (slotValue && slotValue.slotPath) {
                     const slotModule = await importModule(slotValue.slotPath);
                     const Slot = slotModule.default ?? slotModule;
-                    elementToRender = {
-                      ...React.createElement(Slot, {
-                        params: slotParams,
-                        key: slotName,
-                      }),
-                      __modulePath: slotValue.slotPath,
-                    };
+                    elementToRender = React.createElement(Slot, {
+                      params: slotParams,
+                      key: slotName,
+                    });
                   } else {
                     elementToRender = {
                       ...slotValue,
