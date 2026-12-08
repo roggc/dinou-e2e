@@ -411,6 +411,7 @@ export function TsAutomatedSuiteRunner() {
 
     const origFetch = window.fetch.bind(window);
     const fetchedUrls: string[] = [];
+    const inFlightRscFetches = new Set<Promise<void>>();
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const u =
         typeof input === "string"
@@ -419,7 +420,73 @@ export function TsAutomatedSuiteRunner() {
           ? input.toString()
           : input.url;
       fetchedUrls.push(u);
-      return origFetch(input, init);
+      const p = origFetch(input, init);
+      if (u.includes("/____rsc_layout") || u.includes("/____rsc_page")) {
+        const tracked = p.then(
+          () => {},
+          () => {}
+        );
+        inFlightRscFetches.add(tracked);
+        tracked.finally(() => {
+          inFlightRscFetches.delete(tracked);
+        });
+      }
+      return p;
+    };
+
+    const countRscFetches = (needle: string) =>
+      fetchedUrls.filter((u) => u.includes(needle)).length;
+
+    const drainInFlightRscFetches = async (timeoutMs = 12000) => {
+      const start = Date.now();
+      while (inFlightRscFetches.size > 0 && Date.now() - start < timeoutMs) {
+        await Promise.race([
+          Promise.allSettled(Array.from(inFlightRscFetches)),
+          new Promise((r) =>
+            setTimeout(r, Math.max(50, timeoutMs - (Date.now() - start)))
+          ),
+        ]);
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
+    const waitForRscRefreshSettle = async (
+      prevLayoutCount: number,
+      prevPageCount: number,
+      routeKey = "/t-rigurous-triple-sinergy",
+      layoutKey = "/t-rigurous-triple-sinergy",
+      timeoutMs = 12000
+    ) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        if (
+          countRscFetches("/____rsc_layout") > prevLayoutCount &&
+          countRscFetches("/____rsc_page") > prevPageCount
+        ) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await drainInFlightRscFetches(Math.max(200, timeoutMs - (Date.now() - start)));
+      const layoutP = (window as any).__DINOU_LAYOUT_CACHE__?.get(layoutKey);
+      const pageP = (window as any).__DINOU_PAGE_CACHE__?.get(routeKey);
+      const toSettle = [layoutP, pageP].filter(
+        (x) => x && typeof x.then === "function"
+      );
+      if (toSettle.length > 0) {
+        await Promise.race([
+          Promise.allSettled(toSettle),
+          new Promise((r) =>
+            setTimeout(r, Math.max(200, timeoutMs - (Date.now() - start)))
+          ),
+        ]);
+      }
+      await Promise.race([
+        new Promise<void>((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r()))
+        ),
+        new Promise<void>((r) => setTimeout(r, 60)),
+      ]);
     };
 
     const isProdMode =
@@ -429,15 +496,19 @@ export function TsAutomatedSuiteRunner() {
     try {
       // Ensure clean baseline state (all counters = 100)
       await tsResetAllAndRevalidate();
+      const baseLayoutFetches = countRscFetches("/____rsc_layout");
+      const basePageFetches = countRscFetches("/____rsc_page");
       if (window.location.pathname !== "/t-rigurous-triple-sinergy") {
         (window as any).__DINOU_ROUTER_NAVIGATE__("/t-rigurous-triple-sinergy", { fresh: true });
       } else {
         (window as any).__DINOU_ROUTER_REFRESH__({ layout: true });
       }
+      await waitForRscRefreshSettle(baseLayoutFetches, basePageFetches);
       await waitForEl("ts-ppr-a-page");
       await waitForEl("ts-ppr-a-hole-resolved");
       await waitForText("ts-layout-seq", "100");
       await waitForText("ts-ppr-a-page-seq", "100");
+      await waitForText("ts-ppr-a-hole-seq", "100");
 
       // =========================================================================
       // SCENARIO 1: Raw PPR Stream Split & Tri-State PPR Inheritance Opt-Out
@@ -552,7 +623,10 @@ export function TsAutomatedSuiteRunner() {
           // 2. Check /____rsc_layout____ and /____rsc_page____ (used by client hydration and router.refresh()):
           // Since neither layout nor PPR static shell was revalidated, router.refresh({ layout: true })
           // must NOT overwrite the cached layout (100) or cached PPR static shell (100) with 101!
+          const s2LayoutFetches = countRscFetches("/____rsc_layout");
+          const s2PageFetches = countRscFetches("/____rsc_page");
           clickEl("ts-btn-router-refresh-layout");
+          await waitForRscRefreshSettle(s2LayoutFetches, s2PageFetches);
           await waitForText("ts-ppr-a-hole-seq", "101");
           await new Promise((r) => setTimeout(r, 100));
 
@@ -602,6 +676,7 @@ export function TsAutomatedSuiteRunner() {
         const layoutMount0 = getText("ts-layout-mount-id");
         const layoutSlotMount0 = getText("ts-layout-slot-mount-id");
 
+        await drainInFlightRscFetches();
         fetchedUrls.length = 0;
 
         // 1. PPR A -> PPR B
@@ -632,7 +707,7 @@ export function TsAutomatedSuiteRunner() {
         );
         if (layoutFetches.length > 0) {
           throw new Error(
-            `Expected 0 /____rsc_layout requests across PPR<->Static sibling navs, got ${layoutFetches.length}`
+            `Expected 0 /____rsc_layout requests across PPR<->Static sibling navs, got ${layoutFetches.length} (${layoutFetches.join(", ")})`
           );
         }
         if (getText("ts-layout-mount-id") !== layoutMount0) {
@@ -1057,6 +1132,7 @@ export function TsAutomatedSuiteRunner() {
         await new Promise((r) => setTimeout(r, 50));
         const l2Count = getText("ts-nested-layout-client-count");
 
+        await drainInFlightRscFetches();
         fetchedUrls.length = 0;
         clickEl("ts-link-nested-static");
         await waitForEl("ts-nested-static-page");
@@ -1066,7 +1142,7 @@ export function TsAutomatedSuiteRunner() {
         );
         if (nestedLayoutReqs.length > 0) {
           throw new Error(
-            `Expected 0 layout requests between /nested (PPR) and /nested/static-child (Static), got ${nestedLayoutReqs.length}`
+            `Expected 0 layout requests between /nested (PPR) and /nested/static-child (Static), got ${nestedLayoutReqs.length} (${nestedLayoutReqs.join(", ")})`
           );
         }
         if (
@@ -1109,6 +1185,7 @@ export function TsAutomatedSuiteRunner() {
         await waitForText("ts-ppr-a-hole-query", "live-query");
 
         const l1Count = getText("ts-layout-client-count");
+        await drainInFlightRscFetches();
         fetchedUrls.length = 0;
 
         await tsBumpKeys(["pprAHoleSeq"]);
@@ -1119,7 +1196,9 @@ export function TsAutomatedSuiteRunner() {
           u.includes("/____rsc_layout")
         );
         if (layoutReqsOnPageRefresh.length > 0) {
-          throw new Error("router.refresh() (page-only) should not fetch /____rsc_layout!");
+          throw new Error(
+            `router.refresh() (page-only) should not fetch /____rsc_layout! Got ${layoutReqsOnPageRefresh.length} (${layoutReqsOnPageRefresh.join(", ")})`
+          );
         }
         if (getText("ts-ppr-a-hole-query") !== "live-query") {
           throw new Error(

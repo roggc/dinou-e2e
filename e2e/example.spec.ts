@@ -7301,6 +7301,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       if (!isTsBtnDisabled && !hasTsBadge) {
         await page.click("#ts-run-automated-suite");
       }
+      await page.mouse.move(1, 1);
       await expect(page.locator("#ts-suite-summary-badge")).toBeVisible({
         timeout: 90000,
       });
