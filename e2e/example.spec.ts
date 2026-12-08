@@ -18826,8 +18826,9 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         await expect(page.locator("#probe-count-cserr-host")).toHaveText("1");
 
         // Hard reload confirms cached slot.json & page index.html were NOT corrupted
+        // Note: index.html is unchanged static SSG with precomputed ETag, so Firefox may report 304 on reload.
         const res1 = await page.reload();
-        expect(res1?.status()).toBe(200);
+        expect([200, 304]).toContain(res1?.status());
         await waitCubeReady(page);
         await expect(page.locator("#cserr-fragile-seq")).toHaveText(String(baseFragile));
         await expect(page.locator("#cserr-healthy-seq")).toHaveText(String(baseHealthy));
@@ -18847,7 +18848,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           (window as any).__CUBE_3D__.revalTag("cube-cs-tag-fragile")
         );
         const res2 = await page.reload();
-        expect(res2?.status()).toBe(200);
+        expect([200, 304]).toContain(res2?.status());
         await waitCubeReady(page);
         await expect(page.locator("#cserr-fragile-seq")).toHaveText(String(baseFragile));
         await expect(page.locator("#cserr-healthy-seq")).toHaveText(String(baseHealthy));

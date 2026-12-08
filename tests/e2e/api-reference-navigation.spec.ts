@@ -534,8 +534,10 @@ test.describe("API Reference Batch 1: Navigation, <Link>, redirect(), useRouter(
     await expect(page.locator("#login-page")).toHaveText("Please Sign In");
 
     // 1B. Hard SSR redirect from layout_functions.ts getProps() without crashing TenantLayout
+    // Note: /login is a static SSG route with precomputed ETag + Cache-Control: no-cache (v10.1.0);
+    // since 1A already visited /login in the same browser context, Firefox may revalidate and report 304.
     const directLayoutRes = await page.goto(`${baseUrl}/layout-guarded`);
-    expect(directLayoutRes?.status()).toBe(200);
+    expect([200, 304]).toContain(directLayoutRes?.status());
     await expect(page).toHaveURL(`${baseUrl}/login`);
     await expect(page.locator("#login-page")).toHaveText("Please Sign In");
 
