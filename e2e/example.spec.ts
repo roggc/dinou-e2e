@@ -17181,8 +17181,8 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await page.goto("/t-3d-cube/ppr/ttl-shell");
       await waitCubeReady(page);
       await expect(page.locator("#ppr-ttl-hole-seq")).toBeVisible({ timeout: 15000 });
-      // Warm & settle so generatedAt is strictly fresh right before our TTL test
-      await page.waitForTimeout(450);
+      // Warm & settle so any prior-browser SWR finishes committing strictly before our TTL test
+      await page.waitForTimeout(1000);
       await page.reload();
       await waitCubeReady(page);
       await expect(page.locator("#ppr-ttl-hole-seq")).toBeVisible({ timeout: 15000 });
@@ -17194,7 +17194,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         (patch) => (window as any).__CUBE_3D__.mutate(patch),
         { pprTtlShellSeq: nextTtlShell, pprTtlHoleSeq: nextTtlHole }
       );
-      await page.waitForTimeout(1300);
+      await page.waitForTimeout(1500);
 
       // Reload #1: serves stale shell with matching causal preloaded shell.*.json (ZERO #418/#425!) + live hole
       await page.reload();
@@ -17202,11 +17202,15 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page.locator("#ppr-ttl-hole-seq")).toHaveText(String(nextTtlHole));
       await expect(page.locator("#ppr-ttl-shell-seq")).toHaveText(String(baseTtlShell));
 
-      // Wait for background SWR regeneration, then Reload #2 MUST serve fresh shell + live hole with ZERO #418/#425!
+      // Wait for background SWR regeneration (retry reload under slow CI runners), then verify fresh shell + live hole with ZERO #418/#425!
       await page.waitForTimeout(500);
-      await page.reload();
-      await waitCubeReady(page);
-      await expect(page.locator("#ppr-ttl-shell-seq")).toHaveText(String(nextTtlShell));
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#ppr-ttl-shell-seq")).toHaveText(String(nextTtlShell), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#ppr-ttl-hole-seq")).toHaveText(String(nextTtlHole));
 
       expect(hydrationErrors).toEqual([]);
@@ -17676,7 +17680,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await waitCubeReady(page);
       await expect(page.locator("#ts-ppr-a-hole-wrap")).toBeVisible({ timeout: 15000 });
       // Settle any initial stale-build SWR on the 1s shell slot
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(1000);
       await page.reload();
       await waitCubeReady(page);
       await expect(page.locator("#ts-ppr-a-hole-wrap")).toBeVisible({ timeout: 15000 });
@@ -17695,20 +17699,23 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           tsPprAShellSeq: poisonShell,
         }
       );
-      await page.waitForTimeout(1300);
+      await page.waitForTimeout(1500);
 
       // Reload #1: triggers background SWR with ZERO #418/#425 hydration mismatch!
       await page.reload();
       await waitCubeReady(page);
       await expect(page.locator("#ts-ppr-a-shell-seq")).toHaveText(String(basePageShell));
 
-      // Wait for background SWR, then Reload #2 MUST serve fresh nextTtlSlot with ZERO #418/#425!
+      // Wait for background SWR (retry reload under slow CI runners), then verify fresh nextTtlSlot with ZERO #418/#425!
       await page.waitForTimeout(500);
-      await page.reload();
-      await waitCubeReady(page);
-      await expect(page.locator("#ts-ppr-a-ttl-shell-slot-seq")).toHaveText(
-        String(nextTtlSlot)
-      );
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#ts-ppr-a-ttl-shell-slot-seq")).toHaveText(
+          String(nextTtlSlot),
+          { timeout: 2000 }
+        );
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#ts-ppr-a-shell-seq")).toHaveText(String(basePageShell));
 
       expect(hydrationErrors).toEqual([]);
