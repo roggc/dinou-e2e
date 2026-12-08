@@ -26088,6 +26088,59 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           expect(Number(headHeaders["content-length"])).toBe(homeBytes);
         }
 
+        // Dinou v10.0.16: Precomputed weak HTML ETag + Cache-Control: no-cache + 304 Not Modified on GET & HEAD
+        const homeEtag = homeHeaders["etag"];
+        expect(homeEtag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]{16}"$/);
+        expect(homeHeaders["cache-control"]).toBe("no-cache");
+        expect(headHeaders["etag"]).toBe(homeEtag);
+        expect(headHeaders["cache-control"]).toBe("no-cache");
+
+        const home304 = await safeApiGet(request, "/", {
+          headers: {
+            "if-none-match": homeEtag,
+            "accept-encoding": "identity",
+            connection: "close",
+          },
+        });
+        expect(home304.status()).toBe(304);
+        expect((await home304.body()).byteLength).toBe(0);
+        expect(home304.headers()["etag"]).toBe(homeEtag);
+        expect(home304.headers()["cache-control"]).toBe("no-cache");
+
+        const head304 = await safeApiHead(request, "/", {
+          headers: {
+            "if-none-match": homeEtag,
+            "accept-encoding": "identity",
+            connection: "close",
+          },
+        });
+        expect(head304.status()).toBe(304);
+        expect((await head304.body()).byteLength).toBe(0);
+        expect(head304.headers()["etag"]).toBe(homeEtag);
+
+        const homeMismatch = await safeApiGet(request, "/", {
+          headers: {
+            "if-none-match": 'W/"0-0000000000000000"',
+            "accept-encoding": "identity",
+            connection: "close",
+          },
+        });
+        expect(homeMismatch.status()).toBe(200);
+        expect((await homeMismatch.body()).byteLength).toBe(homeBytes);
+
+        // Per-request CSP nonce header must suppress static ETag & 304 and keep no-store
+        const homeNonce = await safeApiGet(request, "/", {
+          headers: {
+            "x-nonce": "e2eCspNonce1016",
+            "if-none-match": homeEtag,
+            "accept-encoding": "identity",
+            connection: "close",
+          },
+        });
+        expect(homeNonce.status()).toBe(200);
+        expect(homeNonce.headers()["etag"]).toBeUndefined();
+        expect(homeNonce.headers()["cache-control"]).toContain("no-store");
+
         // PPR safety invariant: persisted shell.html on disk must NEVER embed inline RSC or layouts
         const pprShellPath = path.resolve(
           ".dinou/dist2/t-3d-cube/http-head-headers/pure-ppr/shell.html"
