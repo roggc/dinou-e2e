@@ -478,3 +478,456 @@ export default function HmrClientCounter() {
     });
   }
 });
+
+function createCrossRouteHmrApp(tmpApp: string) {
+  fs.mkdirSync(path.join(tmpApp, "src/hmr-cross-route/@sidebar"), {
+    recursive: true,
+  });
+  fs.mkdirSync(path.join(tmpApp, "src/hmr-cross-route/a"), {
+    recursive: true,
+  });
+  fs.mkdirSync(path.join(tmpApp, "src/hmr-cross-route/b"), {
+    recursive: true,
+  });
+  writeDinouShim(tmpApp);
+
+  fs.writeFileSync(
+    path.join(tmpApp, "package.json"),
+    JSON.stringify({ name: "z4-cross-route-hmr-app", type: "module" }, null, 2)
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "dinou.config.mjs"),
+    `export default { plugins: [] };\n`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/layout.tsx"),
+    `import type { ReactNode } from "react";
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <head>
+        <title>Cross-Route HMR</title>
+      </head>
+      <body>{children}</body>
+    </html>
+  );
+}
+`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/page.tsx"),
+    `import { Link } from "dinou";
+export default function RootHomePage() {
+  return (
+    <main data-testid="root-home">
+      <h1>ROOT_HOME</h1>
+      <Link href="/hmr-cross-route/a" data-testid="root-to-a">
+        Go to Cross-Route A
+      </Link>
+    </main>
+  );
+}
+`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/hmr-cross-route/layout-probe.tsx"),
+    `"use client";
+
+import { useEffect, useState } from "react";
+
+let nextMountSeq = 0;
+
+export default function LayoutStateProbe() {
+  const [mountId, setMountId] = useState("pending");
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    setMountId("m-" + (++nextMountSeq));
+  }, []);
+  return (
+    <div data-testid="layout-probe">
+      <span id="layout-mount-id" data-testid="layout-mount-id">
+        {mountId}
+      </span>
+      <span id="layout-counter" data-testid="layout-counter">
+        {count}
+      </span>
+      <button
+        type="button"
+        id="layout-inc"
+        data-testid="layout-inc"
+        onClick={() => setCount((c) => c + 1)}
+      >
+        Inc Layout Counter
+      </button>
+    </div>
+  );
+}
+`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/hmr-cross-route/layout_functions.ts"),
+    `export async function getProps() {
+  return { banner: "LAYOUT_V1" };
+}
+`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/hmr-cross-route/@sidebar/page.tsx"),
+    `export default function SidebarSlot() {
+  return <aside data-testid="sidebar-token">SIDEBAR_V1</aside>;
+}
+`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/hmr-cross-route/layout.tsx"),
+    `import type { ReactNode } from "react";
+import { Link } from "dinou";
+import LayoutStateProbe from "./layout-probe";
+
+export default function CrossRouteLayout({
+  children,
+  sidebar,
+  banner,
+}: {
+  children: ReactNode;
+  sidebar?: ReactNode;
+  banner?: string;
+}) {
+  return (
+    <section data-testid="cross-layout">
+      <div data-testid="layout-banner">{banner || "none"}</div>
+      <LayoutStateProbe />
+      {sidebar}
+      <nav>
+        <Link href="/" data-testid="nav-root">
+          Root
+        </Link>
+        <Link href="/hmr-cross-route/a" data-testid="nav-a">
+          Page A
+        </Link>
+        <Link href="/hmr-cross-route/b" data-testid="nav-b">
+          Page B
+        </Link>
+      </nav>
+      <div data-testid="cross-children">{children}</div>
+    </section>
+  );
+}
+`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/hmr-cross-route/a/page.tsx"),
+    `export default function PageA() {
+  return <article data-testid="page-a-token">PAGE_A_V1</article>;
+}
+`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/hmr-cross-route/b/page.tsx"),
+    `export default function PageB() {
+  return <article data-testid="page-b-token">PAGE_B_V1</article>;
+}
+`
+  );
+}
+
+test.describe("🔥 v10.1.0 Dev HMR Regression: Cross-Route pageCache & layoutCache Invalidation Across All 3 Bundlers", () => {
+  for (const bundler of ["esbuild", "rollup", "webpack"] as const) {
+    test(`Cross-route rsc-update (${bundler}): visited pageCache, hover-prefetched pageCache, layout_functions.ts & @slot/page.tsx`, async ({
+      page,
+      browserName,
+    }) => {
+      test.skip(
+        browserName !== "chromium",
+        "Standalone live HMR bundler matrix runs in chromium to keep CI fast"
+      );
+      test.setTimeout(180000);
+
+      const tmpApp = createFixtureDir(`tmp-v10-1-0-cross-hmr-${bundler}-`);
+      const swcCacheDir = path.join(REPO_ROOT, ".dinou", ".swc-cache");
+      fs.mkdirSync(swcCacheDir, { recursive: true });
+      let devProc: ReturnType<typeof spawn> | null = null;
+      let logs = "";
+
+      const pageErrors: string[] = [];
+      const hydrationErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          const text = msg.text();
+          if (/hydrat|418|425|did not match/i.test(text)) {
+            hydrationErrors.push(text);
+          }
+        }
+      });
+
+      try {
+        createCrossRouteHmrApp(tmpApp);
+        const { port, hmrPort } = await getFreePortPair();
+        const baseUrl = `http://localhost:${port}`;
+
+        devProc = spawn(process.execPath, [CLI_PATH, `dev:${bundler}`], {
+          cwd: tmpApp,
+          detached: process.platform !== "win32",
+          env: {
+            ...process.env,
+            PORT: String(port),
+            HMR_PORT: String(hmrPort),
+            SWC_NATIVE_BINDING_CACHE: swcCacheDir,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        devProc.stdout?.on("data", (d) => (logs += d.toString()));
+        devProc.stderr?.on("data", (d) => (logs += d.toString()));
+
+        await expect
+          .poll(
+            async () => {
+              if (devProc && devProc.exitCode !== null) {
+                throw new Error(`dev:${bundler} exited early: ${logs}`);
+              }
+              try {
+                const res = await fetch(`${baseUrl}/__DINOU_STATUS_PLAYWRIGHT__`);
+                if (!res.ok) return false;
+                const json: any = await res.json();
+                return Boolean(json?.isReady);
+              } catch {
+                return false;
+              }
+            },
+            { timeout: 60000, intervals: [300] }
+          )
+          .toBe(true);
+
+        const pageAPath = path.join(tmpApp, "src/hmr-cross-route/a/page.tsx");
+        const layoutFnPath = path.join(
+          tmpApp,
+          "src/hmr-cross-route/layout_functions.ts"
+        );
+        const sidebarPath = path.join(
+          tmpApp,
+          "src/hmr-cross-route/@sidebar/page.tsx"
+        );
+
+        const hasPageCacheKey = (targetPath: string) =>
+          page.evaluate((p) => {
+            const cache = (window as any).__DINOU_PAGE_CACHE__;
+            if (!cache || typeof cache.keys !== "function") return false;
+            return Array.from(cache.keys() as Iterable<string>).some(
+              (k) => k === p || k.startsWith(p + "?")
+            );
+          }, targetPath);
+
+        const hasLayoutCacheKey = (fragment: string) =>
+          page.evaluate((frag) => {
+            const cache = (window as any).__DINOU_LAYOUT_CACHE__;
+            if (!cache || typeof cache.keys !== "function") return false;
+            return Array.from(cache.keys() as Iterable<string>).some((k) =>
+              k.includes(frag)
+            );
+          }, fragment);
+
+        // =====================================================================
+        // Scenario 1: Cross-route Server Component edit (visited pageCache)
+        // =====================================================================
+        await page.goto(`${baseUrl}/hmr-cross-route/a`);
+        await page.waitForSelector('body[data-hydrated="true"]', {
+          state: "attached",
+          timeout: 20000,
+        });
+        await expect(page.getByTestId("page-a-token")).toHaveText("PAGE_A_V1");
+        await expect(page.getByTestId("layout-banner")).toHaveText("LAYOUT_V1");
+        await expect(page.getByTestId("sidebar-token")).toHaveText("SIDEBAR_V1");
+        await expect(page.getByTestId("layout-mount-id")).not.toHaveText(
+          "pending"
+        );
+        await page.waitForTimeout(500);
+
+        const initialMountId = (
+          await page.getByTestId("layout-mount-id").textContent()
+        )?.trim();
+        expect(initialMountId).toBeTruthy();
+
+        await page.getByTestId("layout-inc").click();
+        await expect(page.getByTestId("layout-counter")).toHaveText("1");
+
+        // Soft-navigate to /b; /a remains warm in pageCache as a static route
+        await page.getByTestId("nav-b").click();
+        await expect(page.getByTestId("page-b-token")).toHaveText("PAGE_B_V1");
+        await page.mouse.move(1, 1);
+        expect(await hasPageCacheKey("/hmr-cross-route/a")).toBe(true);
+
+        // Mark window to prove no full F5 reload occurs during rsc-update
+        await page.evaluate(() => {
+          (window as any).__HMR_SENTINEL__ = "s1-alive";
+        });
+
+        // Edit /a/page.tsx while currently viewing /b
+        const refreshB1 = page.waitForResponse(
+          (res) =>
+            res.url().includes("/____rsc_page____/hmr-cross-route/b") &&
+            res.status() === 200,
+          { timeout: 30000 }
+        );
+        writeFileWithFreshMtime(
+          pageAPath,
+          fs.readFileSync(pageAPath, "utf8").replace("PAGE_A_V1", "PAGE_A_V2")
+        );
+        await refreshB1;
+
+        // Cached /a entry must be evicted while active layout state is preserved
+        expect(await hasPageCacheKey("/hmr-cross-route/a")).toBe(false);
+        await expect(page.getByTestId("layout-mount-id")).toHaveText(
+          initialMountId!
+        );
+        await expect(page.getByTestId("layout-counter")).toHaveText("1");
+        expect(
+          await page.evaluate(() => (window as any).__HMR_SENTINEL__)
+        ).toBe("s1-alive");
+
+        // Soft-navigate back to /a via <Link> (NO F5!) -> must render PAGE_A_V2
+        await page.getByTestId("nav-a").click();
+        await expect(page.getByTestId("page-a-token")).toHaveText("PAGE_A_V2", {
+          timeout: 15000,
+        });
+        await expect(page.getByTestId("layout-mount-id")).toHaveText(
+          initialMountId!
+        );
+        await expect(page.getByTestId("layout-counter")).toHaveText("1");
+
+        // =====================================================================
+        // Scenario 2: Hover-prefetched route edit (prefetched pageCache)
+        // =====================================================================
+        // Move cursor off nav-a before reloading so the new page doesn't auto-hover nav-a
+        await page.mouse.move(1, 1);
+        await page.goto(`${baseUrl}/hmr-cross-route/b`);
+        await page.waitForSelector('body[data-hydrated="true"]', {
+          state: "attached",
+          timeout: 20000,
+        });
+        await expect(page.getByTestId("page-b-token")).toHaveText("PAGE_B_V1");
+        await page.waitForTimeout(500);
+
+        // /a has never been visited in this fresh load
+        expect(await hasPageCacheKey("/hmr-cross-route/a")).toBe(false);
+
+        // Hover <Link href="/hmr-cross-route/a"> to populate pageCache via prefetch
+        const prefetchARes = page.waitForResponse(
+          (res) =>
+            res.url().includes("/____rsc_page____/hmr-cross-route/a") &&
+            res.status() === 200,
+          { timeout: 15000 }
+        );
+        await page.getByTestId("nav-a").hover();
+        await prefetchARes;
+        await page.mouse.move(1, 1);
+        expect(await hasPageCacheKey("/hmr-cross-route/a")).toBe(true);
+
+        // Edit /a/page.tsx while still on /b -> prefetched /a entry must be evicted
+        const refreshB2 = page.waitForResponse(
+          (res) =>
+            res.url().includes("/____rsc_page____/hmr-cross-route/b") &&
+            res.status() === 200,
+          { timeout: 30000 }
+        );
+        writeFileWithFreshMtime(
+          pageAPath,
+          fs.readFileSync(pageAPath, "utf8").replace("PAGE_A_V2", "PAGE_A_V3")
+        );
+        await refreshB2;
+
+        expect(await hasPageCacheKey("/hmr-cross-route/a")).toBe(false);
+
+        // Click <Link href="/hmr-cross-route/a"> -> must render PAGE_A_V3 (not stale PAGE_A_V2)
+        await page.getByTestId("nav-a").click();
+        await expect(page.getByTestId("page-a-token")).toHaveText("PAGE_A_V3", {
+          timeout: 15000,
+        });
+
+        // =====================================================================
+        // Scenario 3: layout_functions.ts & @sidebar/page.tsx edits (live + cross-layout)
+        // =====================================================================
+        await expect(page.getByTestId("layout-banner")).toHaveText("LAYOUT_V1");
+        await expect(page.getByTestId("sidebar-token")).toHaveText("SIDEBAR_V1");
+
+        await page.evaluate(() => {
+          (window as any).__HMR_SENTINEL__ = "s3-alive";
+        });
+
+        // 3A. Live edit layout_functions.ts while viewing /hmr-cross-route/a
+        writeFileWithFreshMtime(
+          layoutFnPath,
+          fs
+            .readFileSync(layoutFnPath, "utf8")
+            .replace("LAYOUT_V1", "LAYOUT_V2")
+        );
+        await expect(page.getByTestId("layout-banner")).toHaveText(
+          "LAYOUT_V2",
+          { timeout: 30000 }
+        );
+
+        // 3B. Live edit @sidebar/page.tsx while viewing /hmr-cross-route/a
+        writeFileWithFreshMtime(
+          sidebarPath,
+          fs
+            .readFileSync(sidebarPath, "utf8")
+            .replace("SIDEBAR_V1", "SIDEBAR_V2")
+        );
+        await expect(page.getByTestId("sidebar-token")).toHaveText(
+          "SIDEBAR_V2",
+          { timeout: 30000 }
+        );
+        expect(
+          await page.evaluate(() => (window as any).__HMR_SENTINEL__)
+        ).toBe("s3-alive");
+
+        // 3C. Navigate out to `/` (different layout branch), edit layout_functions.ts,
+        //     then soft-navigate back to `/hmr-cross-route/a` without F5
+        await page.getByTestId("nav-root").click();
+        await expect(page.getByTestId("root-home")).toBeVisible({
+          timeout: 15000,
+        });
+        await page.mouse.move(1, 1);
+        expect(await hasLayoutCacheKey("/hmr-cross-route")).toBe(true);
+
+        writeFileWithFreshMtime(
+          layoutFnPath,
+          fs
+            .readFileSync(layoutFnPath, "utf8")
+            .replace("LAYOUT_V2", "LAYOUT_V3")
+        );
+
+        // Wait for rsc-update to evict cached /hmr-cross-route layout entry
+        await expect
+          .poll(() => hasLayoutCacheKey("/hmr-cross-route"), {
+            timeout: 30000,
+            intervals: [200, 400, 600],
+          })
+          .toBe(false);
+
+        expect(
+          await page.evaluate(() => (window as any).__HMR_SENTINEL__)
+        ).toBe("s3-alive");
+
+        // Soft-navigate back via <Link> -> must render LAYOUT_V3 & SIDEBAR_V2
+        await page.getByTestId("root-to-a").click();
+        await expect(page.getByTestId("layout-banner")).toHaveText(
+          "LAYOUT_V3",
+          { timeout: 15000 }
+        );
+        await expect(page.getByTestId("sidebar-token")).toHaveText("SIDEBAR_V2");
+        await expect(page.getByTestId("page-a-token")).toHaveText("PAGE_A_V3");
+        expect(
+          await page.evaluate(() => (window as any).__HMR_SENTINEL__)
+        ).toBe("s3-alive");
+
+        expect(pageErrors).toEqual([]);
+        expect(hydrationErrors).toEqual([]);
+      } finally {
+        killProcessTree(devProc);
+        await new Promise((r) => setTimeout(r, 400));
+        removeDirSafe(tmpApp);
+      }
+    });
+  }
+});
