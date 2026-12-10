@@ -519,7 +519,7 @@ export default function Page() {
         `GET / after adding first 'use client' file returned ${res2.status}.\nBody:\n${html2}\nLogs:\n${logs}`
       ).toBe(200);
       expect(html2).toContain("rebuilt-with-client");
-      expect(html2).toContain("Counter OK:0");
+      expect(html2).toMatch(/Counter OK:(?:<!--\s*-->)?0/);
 
       // Also verify live browser hydration & interactivity of the newly added Client Component
       await page.goto(baseUrl);
