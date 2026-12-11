@@ -21262,13 +21262,17 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       const { hydrationErrors, routerWarnings, pageErrors } =
         attachStrictWatchers(page);
 
-      // 1. Staggered arrival integrity (Direct SSR): Fast Hole A replaces its fallback BEFORE Slow Hole B finishes,
-      //    then Slow Hole B + inner <DinouCacheSlot> complete & hydrate cleanly with zero #418/#425!
-      await page.goto("/t-3d-cube/staggered-ppr?tag=init&fastMs=15&slowMs=1500", {
+      // 1. Staggered arrival integrity (Direct SSR): Fast Hole A replaces its fallback BEFORE Slow Hole B finishes
+      //    (on non-libsoup-buffered transports), then Slow Hole B + inner <DinouCacheSlot> complete & hydrate cleanly with zero #418/#425!
+      const ssrInitSlowMs = isCloudflare && browserName === "webkit" ? 2600 : 1500;
+      await page.goto(`/t-3d-cube/staggered-ppr?tag=init&fastMs=15&slowMs=${ssrInitSlowMs}`, {
         waitUntil: "commit",
       });
+      await expect(page.locator("#stag-page")).toBeVisible({ timeout: 10000 });
       await expect(page.locator("#stag-hole-a")).toBeVisible({ timeout: 10000 });
-      await expect(page.locator("#stag-hole-b-fb")).toBeVisible({ timeout: 5000 });
+      if (!(isCloudflare && browserName === "webkit")) {
+        await expect(page.locator("#stag-hole-b-fb")).toBeVisible({ timeout: 5000 });
+      }
       await expect(page.locator("#stag-hole-b")).toBeVisible({ timeout: 15000 });
       await waitCubeReady(page);
       await expect(page.locator("#stag-slow-slot-seq")).toBeVisible();
@@ -21295,15 +21299,21 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         }
       );
 
-      // 2. Mid-stream Direct SSR HTTP abort: navigate to staggered-ppr (slowMs=1600), wait until Fast Hole A is visible
-      //    while Slow Hole B fallback is STILL visible, and immediately click #link-stag-away!
-      await page.goto("/t-3d-cube/staggered-ppr?tag=abortssr&fastMs=15&slowMs=1600", {
+      // 2. Mid-stream Direct SSR HTTP abort: navigate to staggered-ppr (slowMs=1600 / 2600 on CF+WebKit),
+      //    wait until the page shell streams in while Slow Hole B fallback is STILL visible (and Fast Hole A
+      //    resolves first on non-libsoup-buffered transports), and immediately click #link-stag-away!
+      const ssrAbortSlowMs = isCloudflare && browserName === "webkit" ? 2600 : 1600;
+      await page.goto(`/t-3d-cube/staggered-ppr?tag=abortssr&fastMs=15&slowMs=${ssrAbortSlowMs}`, {
         waitUntil: "commit",
       });
-      await expect(page.locator("#stag-hole-a")).toHaveText(`fast:abortssr-${nextHoleA}`, {
-        timeout: 10000,
-      });
+      await expect(page.locator("#stag-page")).toBeVisible({ timeout: 10000 });
       await expect(page.locator("#stag-hole-b-fb")).toBeVisible({ timeout: 5000 });
+      if (!(isCloudflare && browserName === "webkit")) {
+        await expect(page.locator("#stag-hole-a")).toHaveText(`fast:abortssr-${nextHoleA}`, {
+          timeout: 10000,
+        });
+        await expect(page.locator("#stag-hole-b-fb")).toBeVisible({ timeout: 5000 });
+      }
       await page.click("#link-stag-away");
       await expect(page.locator("#stag-hub-page")).toBeVisible({ timeout: 15000 });
       await waitCubeReady(page);
