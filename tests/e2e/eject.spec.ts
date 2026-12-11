@@ -280,6 +280,10 @@ export default function Page() {
 
     const response = await page.goto(baseUrl);
     expect(response?.headers()["x-dinou-mode"]).toBe("ejected");
+    await page.waitForSelector('body[data-hydrated="true"]', {
+      state: "attached",
+      timeout: 15000,
+    });
 
     await expect(page.locator("#ssr-banner")).toHaveText(
       "LIVE_EJECTED_SOVEREIGNTY"

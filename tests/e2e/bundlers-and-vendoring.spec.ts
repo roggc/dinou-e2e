@@ -249,6 +249,10 @@ test.describe("Dinou Multi-Bundler & Dual-Mode Vendoring E2E", () => {
         await waitForServer(baseUrl);
 
         await page.goto(baseUrl);
+        await page.waitForSelector('body[data-hydrated="true"]', {
+          state: "attached",
+          timeout: 15000,
+        });
         await expect(page.getByTestId("heading")).toHaveText(
           "Bundler Parity E2E"
         );

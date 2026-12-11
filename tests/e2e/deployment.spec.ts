@@ -374,6 +374,10 @@ server.listen(port, "127.0.0.1", () => {
     });
 
     await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('body[data-hydrated="true"]', {
+      state: "attached",
+      timeout: 15000,
+    });
     await expect(page.getByTestId("home-heading")).toHaveText(
       "Pre-Rendered Static Home"
     );
