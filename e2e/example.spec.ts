@@ -17087,11 +17087,14 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await waitCubeReady(page);
       await expect(page.locator("#cs-alpha-seq")).toHaveText(String(baseAlpha));
 
-      // Give background SWR a moment, then Reload #2 MUST serve fresh nextFast while alpha stays frozen
-      await page.waitForTimeout(450);
-      await page.reload();
-      await waitCubeReady(page);
-      await expect(page.locator("#cs-fast-seq")).toHaveText(String(nextFast));
+      // Give background SWR time to commit, then Reload #2 MUST serve fresh nextFast while alpha stays frozen
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#cs-fast-seq")).toHaveText(String(nextFast), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#cs-alpha-seq")).toHaveText(String(baseAlpha));
 
       expect(hydrationErrors).toEqual([]);
@@ -17454,11 +17457,16 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page.locator("#syn-hole2-session")).toHaveText("s41");
 
       // Wait for background SWR of 1s shell-TTL & hole-TTL slots, then Reload #2 confirms both updated with ZERO #418!
-      await page.waitForTimeout(500);
-      await page.reload();
-      await waitCubeReady(page);
-      await expect(page.locator("#syn-shell-ttl-slot-seq")).toHaveText(String(nextShellTtl));
-      await expect(page.locator("#syn-hole-ttl-slot-seq")).toHaveText(String(nextHoleTtl));
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#syn-shell-ttl-slot-seq")).toHaveText(String(nextShellTtl), {
+          timeout: 2000,
+        });
+        await expect(page.locator("#syn-hole-ttl-slot-seq")).toHaveText(String(nextHoleTtl), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#syn-shell-seq")).toHaveText(String(baseShell));
       await expect(page.locator("#syn-client-slot-seq")).toHaveText(String(nextClientSlot));
 
@@ -18440,10 +18448,13 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page.locator("#hsttl-a-page-seq")).toHaveText(String(baseAPage));
 
       // Reload #2 after SWR settle: L1 updated to nextAL1, L2 & Page stayed frozen!
-      await page.waitForTimeout(500);
-      await page.reload();
-      await waitCubeReady(page);
-      await expect(page.locator("#hsttl-a-l1-seq")).toHaveText(String(nextAL1));
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#hsttl-a-l1-seq")).toHaveText(String(nextAL1), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#hsttl-a-l2-seq")).toHaveText(String(baseAL2));
       await expect(page.locator("#hsttl-a-page-seq")).toHaveText(String(baseAPage));
 
@@ -18477,11 +18488,14 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page.locator("#hsttl-b-page-seq")).toHaveText(String(baseBPage));
 
       // Reload #2 after SWR settle: L2 updated to nextBL2, L1 & Page stayed frozen!
-      await page.waitForTimeout(500);
-      await page.reload();
-      await waitCubeReady(page);
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#hsttl-b-l2-seq")).toHaveText(String(nextBL2), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#hsttl-b-l1-seq")).toHaveText(String(baseBL1));
-      await expect(page.locator("#hsttl-b-l2-seq")).toHaveText(String(nextBL2));
       await expect(page.locator("#hsttl-b-page-seq")).toHaveText(String(baseBPage));
 
       expect(hydrationErrors).toEqual([]);
@@ -18628,13 +18642,16 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page.locator("#csdeep-ttl-middle-seq")).toHaveText(String(baseTtlMid));
 
       // Reload #2 after SWR settle: InnerFast updated, Host + OuterTtl + MiddleTtl stayed frozen
-      await page.waitForTimeout(500);
-      await page.reload();
-      await waitCubeReady(page);
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#csdeep-ttl-inner-seq")).toHaveText(String(nextTtlInner), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#csdeep-host-seq")).toHaveText(String(baseHost));
       await expect(page.locator("#csdeep-ttl-outer-seq")).toHaveText(String(baseTtlOuter));
       await expect(page.locator("#csdeep-ttl-middle-seq")).toHaveText(String(baseTtlMid));
-      await expect(page.locator("#csdeep-ttl-inner-seq")).toHaveText(String(nextTtlInner));
 
       expect(hydrationErrors).toEqual([]);
       expect(routerWarnings).toEqual([]);
@@ -18921,7 +18938,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       // Warm page and settle any prior TTL regeneration
       await page.goto("/t-3d-cube/ppr-stampede");
       await waitCubeReady(page);
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(1000);
       await page.reload();
       await waitCubeReady(page);
 
@@ -18944,7 +18961,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       );
 
       // Wait past the 1s PPR shell TTL
-      await page.waitForTimeout(1300);
+      await page.waitForTimeout(1500);
 
       // Fire 12 simultaneous HTTP requests + real browser reload right on TTL expiration
       const [httpBodies] = await Promise.all([
@@ -19010,17 +19027,22 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         }
       }
 
-      // Wait for background SWR regeneration to settle, then verify deduplication (<= 1 shell regen!)
-      await page.waitForTimeout(600);
-      const shellExecs = await page.evaluate(() =>
-        (window as any).__CUBE_3D__.getStampedeExecs()
-      );
-      expect(shellExecs).toBe(1);
+      // Wait for background SWR regeneration to settle and commit (Deno KV / slow CI storage),
+      // then verify deduplication (strictly 1 shell regen) and post-SWR fresh shell!
+      await expect
+        .poll(
+          () => page.evaluate(() => (window as any).__CUBE_3D__.getStampedeExecs()),
+          { timeout: 10000, intervals: [200, 400, 600] }
+        )
+        .toBe(1);
 
-      // Post-SWR reload serves fresh nextShell + live nextHole with 0 hydration errors
-      await page.reload();
-      await waitCubeReady(page);
-      await expect(page.locator("#ppr-stampede-shell-seq")).toHaveText(nextShellStr);
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#ppr-stampede-shell-seq")).toHaveText(nextShellStr, {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#ppr-stampede-hole-seq")).toHaveText(nextHoleStr);
 
       expect(hydrationErrors).toEqual([]);
@@ -19384,10 +19406,13 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page.locator("#pxzttl-page-hole-seq")).toHaveText(String(nextPageHole));
 
       // Reload #2 after settle: L1 shell updated, L2 & Page shells STILL frozen, all 3 holes live, 0 #418!
-      await page.waitForTimeout(500);
-      await page.reload();
-      await waitCubeReady(page);
-      await expect(page.locator("#pxzttl-l1-shell-seq")).toHaveText(String(nextL1Shell));
+      await expect(async () => {
+        await page.reload();
+        await waitCubeReady(page);
+        await expect(page.locator("#pxzttl-l1-shell-seq")).toHaveText(String(nextL1Shell), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#pxzttl-l2-shell-seq")).toHaveText(String(baseL2Shell));
       await expect(page.locator("#pxzttl-page-shell-seq")).toHaveText(String(basePageShell));
       await expect(page.locator("#pxzttl-l1-hole-seq")).toHaveText(String(nextL1Hole));
@@ -19510,13 +19535,16 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       await expect(page.locator("#pyz-hole-outer-seq")).toHaveText(String(nextOuter));
       await expect(page.locator("#pyz-hole-inner-seq")).toHaveText(String(nextInner));
 
-      const afterFirst = await page.locator("#pyz-hole-inner-ttl-seq").textContent();
-      if (afterFirst !== String(nextInnerTtl)) {
-        await page.waitForTimeout(500);
-        await page.reload();
-        await waitCubeReady(page);
-      }
-      await expect(page.locator("#pyz-hole-inner-ttl-seq")).toHaveText(String(nextInnerTtl));
+      await expect(async () => {
+        const cur = await page.locator("#pyz-hole-inner-ttl-seq").textContent();
+        if (cur !== String(nextInnerTtl)) {
+          await page.reload();
+          await waitCubeReady(page);
+        }
+        await expect(page.locator("#pyz-hole-inner-ttl-seq")).toHaveText(String(nextInnerTtl), {
+          timeout: 2000,
+        });
+      }).toPass({ timeout: 12000, intervals: [400, 600, 800] });
       await expect(page.locator("#pyz-shell-seq")).toHaveText(String(baseShell));
       await expect(page.locator("#pyz-hole-outer-seq")).toHaveText(String(nextOuter));
       await expect(page.locator("#pyz-hole-inner-seq")).toHaveText(String(nextInner));
