@@ -235,8 +235,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 `
   );
   fs.writeFileSync(
+    path.join(tmpApp, "src/lib/deep-shared.ts"),
+    `export const DEEP_SUFFIX = "D1";\n`
+  );
+  fs.writeFileSync(
     path.join(tmpApp, "src/lib/shared.ts"),
-    `export const SHARED_LABEL = "SHARED_V1";\n`
+    `import { DEEP_SUFFIX } from "./deep-shared";\nexport const SHARED_LABEL = \`SHARED_V1-\${DEEP_SUFFIX}\`;\n`
+  );
+  fs.writeFileSync(
+    path.join(tmpApp, "src/lib/server-only-helper.ts"),
+    `export const SERVER_HELPER = "SRV_HELPER_V1";\n`
   );
   fs.writeFileSync(
     path.join(tmpApp, "src/server-functions/actions.ts"),
@@ -248,8 +256,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   );
   fs.writeFileSync(
     path.join(tmpApp, "src/server-only/page.tsx"),
-    `export default function ServerOnlyPage() {
-  return <main data-testid="server-only-val">SERVER_ONLY_V1</main>;
+    `import { SERVER_HELPER } from "../lib/server-only-helper";
+
+export default function ServerOnlyPage() {
+  return (
+    <main data-testid="server-only-val">
+      SERVER_ONLY_V1:{SERVER_HELPER}
+    </main>
+  );
 }
 `
   );
@@ -289,6 +303,11 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       const pagePath = path.join(tmpApp, "src/page.tsx");
       const actionsPath = path.join(tmpApp, "src/server-functions/actions.ts");
       const sharedPath = path.join(tmpApp, "src/lib/shared.ts");
+      const deepSharedPath = path.join(tmpApp, "src/lib/deep-shared.ts");
+      const serverOnlyHelperPath = path.join(
+        tmpApp,
+        "src/lib/server-only-helper.ts"
+      );
       const serverOnlyPath = path.join(tmpApp, "src/server-only/page.tsx");
 
       devProc = spawn(process.execPath, [CLI_PATH, "dev:esbuild"], {
@@ -368,7 +387,7 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
           .toBe("OK");
       };
 
-      await loadAndInvokeSf("CLIENT_PAGE_V1", "SHARED_V1", "SF_V1:ok");
+      await loadAndInvokeSf("CLIENT_PAGE_V1", "SHARED_V1-D1", "SF_V1:ok");
       await page.waitForTimeout(300);
 
       // =====================================================================
@@ -431,7 +450,7 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
 
       expect(fs.existsSync(rscOutfile)).toBe(true);
       expect(fs.existsSync(ssrOutfile)).toBe(true);
-      await loadAndInvokeSf("CLIENT_PAGE_V2", "SHARED_V1", "SF_V1:ok");
+      await loadAndInvokeSf("CLIENT_PAGE_V2", "SHARED_V1-D1", "SF_V1:ok");
       expect(logs).not.toContain("ERR_MODULE_NOT_FOUND");
 
       // =====================================================================
@@ -492,7 +511,7 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
         )
         .toBe(true);
 
-      await loadAndInvokeSf("CLIENT_PAGE_V2", "SHARED_V1", "SF_V2:ok");
+      await loadAndInvokeSf("CLIENT_PAGE_V2", "SHARED_V1-D1", "SF_V2:ok");
       expect(logs).not.toContain("ERR_MODULE_NOT_FOUND");
 
       // =====================================================================
@@ -513,7 +532,7 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
         .toBe(true);
 
       expect(listMjsFiles(rscChunksDir).length).toBeGreaterThan(0);
-      await loadAndInvokeSf("CLIENT_PAGE_V3", "SHARED_V1", "SF_V2:ok");
+      await loadAndInvokeSf("CLIENT_PAGE_V3", "SHARED_V1-D1", "SF_V2:ok");
       expect(logs).not.toContain("ERR_MODULE_NOT_FOUND");
 
       // =====================================================================
@@ -553,7 +572,7 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       const cursor4Fix = logs.length;
       writeFileWithFreshMtime(
         sharedPath,
-        `export const SHARED_LABEL = "SHARED_V2";\n`
+        `import { DEEP_SUFFIX } from "./deep-shared";\nexport const SHARED_LABEL = \`SHARED_V2-\${DEEP_SUFFIX}\`;\n`
       );
       await expect
         .poll(
@@ -562,11 +581,11 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
         )
         .toBe(true);
 
-      // Verify raw SSR HTML itself updated to SHARED_V2 (proving ctxB / ssrModule actually rebuilt!)
+      // Verify raw SSR HTML itself updated to SHARED_V2-D1 (proving ctxB / ssrModule actually rebuilt!)
       const ssrHtmlAfter4a = await (await fetch(`${baseUrl}/`)).text();
-      expect(ssrHtmlAfter4a).toContain("SHARED_V2");
+      expect(ssrHtmlAfter4a).toContain("SHARED_V2-D1");
 
-      await loadAndInvokeSf("CLIENT_PAGE_V3", "SHARED_V2", "SF_V2:ok");
+      await loadAndInvokeSf("CLIENT_PAGE_V3", "SHARED_V2-D1", "SF_V2:ok");
       expect(logs).not.toContain("ERR_MODULE_NOT_FOUND");
 
       // =====================================================================
@@ -578,8 +597,14 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       const cursor4b = logs.length;
       writeFileWithFreshMtime(
         serverOnlyPath,
-        `export default function ServerOnlyPage() {
-  return <main data-testid="server-only-val">SERVER_ONLY_V2</main>;
+        `import { SERVER_HELPER } from "../lib/server-only-helper";
+
+export default function ServerOnlyPage() {
+  return (
+    <main data-testid="server-only-val">
+      SERVER_ONLY_V2:{SERVER_HELPER}
+    </main>
+  );
 }
 `
       );
@@ -594,7 +619,71 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
 
       const serverOnlyRes = await fetch(`${baseUrl}/server-only`);
       expect(serverOnlyRes.status).toBe(200);
-      expect(await serverOnlyRes.text()).toContain("SERVER_ONLY_V2");
+      expect(await serverOnlyRes.text()).toMatch(
+        /SERVER_ONLY_V2:(?:<!--\s*-->)?SRV_HELPER_V1/
+      );
+
+      // =====================================================================
+      // 5A. Clean incremental edit of shared non-"use client" modules (direct + 2-hop transitive)
+      //     imported by a "use client" component -> ctxB syncs via metafile with ZERO hydration mismatch!
+      // =====================================================================
+      const cursor5aDirect = logs.length;
+      writeFileWithFreshMtime(
+        sharedPath,
+        `import { DEEP_SUFFIX } from "./deep-shared";\nexport const SHARED_LABEL = \`SHARED_V3-\${DEEP_SUFFIX}\`;\n`
+      );
+      await expect
+        .poll(
+          () => logs.slice(cursor5aDirect).includes("Rebuilt in"),
+          { timeout: 30000, intervals: [250, 500] }
+        )
+        .toBe(true);
+
+      const ssrHtml5aDirect = await (await fetch(`${baseUrl}/`)).text();
+      expect(ssrHtml5aDirect).toContain("SHARED_V3-D1");
+      await loadAndInvokeSf("CLIENT_PAGE_V3", "SHARED_V3-D1", "SF_V2:ok");
+
+      // 2-hop transitive dependency (`src/page.tsx` -> `src/lib/shared.ts` -> `src/lib/deep-shared.ts`)
+      const cursor5aDeep = logs.length;
+      writeFileWithFreshMtime(
+        deepSharedPath,
+        `export const DEEP_SUFFIX = "D2";\n`
+      );
+      await expect
+        .poll(
+          () => logs.slice(cursor5aDeep).includes("Rebuilt in"),
+          { timeout: 30000, intervals: [250, 500] }
+        )
+        .toBe(true);
+
+      const ssrHtml5aDeep = await (await fetch(`${baseUrl}/`)).text();
+      expect(ssrHtml5aDeep).toContain("SHARED_V3-D2");
+      await loadAndInvokeSf("CLIENT_PAGE_V3", "SHARED_V3-D2", "SF_V2:ok");
+
+      // =====================================================================
+      // 5B. Negative check: pure server-only helper (NOT in ctxB metafile) does NOT churn ssr-engine.mjs!
+      // =====================================================================
+      await page.waitForTimeout(150);
+      const ssrMtimeBefore5b = fs.statSync(ssrOutfile).mtimeMs;
+
+      const cursor5b = logs.length;
+      writeFileWithFreshMtime(
+        serverOnlyHelperPath,
+        `export const SERVER_HELPER = "SRV_HELPER_V2";\n`
+      );
+      await expect
+        .poll(
+          () => logs.slice(cursor5b).includes("Rebuilt in"),
+          { timeout: 30000, intervals: [250, 500] }
+        )
+        .toBe(true);
+
+      const serverOnlyRes2 = await fetch(`${baseUrl}/server-only`);
+      expect(serverOnlyRes2.status).toBe(200);
+      expect(await serverOnlyRes2.text()).toMatch(
+        /SERVER_ONLY_V2:(?:<!--\s*-->)?SRV_HELPER_V2/
+      );
+      expect(fs.statSync(ssrOutfile).mtimeMs).toBe(ssrMtimeBefore5b);
 
       // Final hygiene checks
       expect(devProc.exitCode).toBeNull();

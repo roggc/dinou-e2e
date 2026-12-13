@@ -107,6 +107,11 @@ test("dinou/node/dev.js uses write:false on ctxA & ctxB and routes all rebuilds 
     /\bwrite\s*:\s*false\b/,
     "createSsrContext() must set write: false so failed rebuilds never wipe chunks/ssr from disk"
   );
+  assert.match(
+    ssrCtxSrc,
+    /\bmetafile\s*:\s*true\b/,
+    "createSsrContext() must set metafile: true to track shared non-'use client' SSR dependencies"
+  );
 
   // Every raw ctxA.rebuild() / ctxB.rebuild() call must live solely inside rebuildRscEngine / rebuildSsrEngine
   const rawCtxAMatches = source.match(/\bctxA\.rebuild\s*\(/g) || [];
@@ -131,8 +136,15 @@ test("dinou/node/dev.js uses write:false on ctxA & ctxB and routes all rebuilds 
 
   assert.match(rebuildSsrSrc, /\bctxB\.rebuild\s*\(/);
   assert.match(rebuildSsrSrc, /\bwriteEsbuildOutputs\s*\(/);
+  assert.match(rebuildSsrSrc, /\bupdateSsrInputFiles\s*\(/);
   assert.match(rebuildSsrSrc, /\bssrNeedsRecovery\s*=\s*false\b/);
   assert.match(rebuildSsrSrc, /\bssrNeedsRecovery\s*=\s*true\b/);
+
+  assert.match(
+    source,
+    /\bisSsrTrackedFile\s*\(\s*absFilePath\s*\)/,
+    "doRebuildBatch() must consult isSsrTrackedFile(absFilePath) to sync ctxB when shared non-'use client' deps change"
+  );
 
   // Recovery guards must check both recovery flags and missing outfiles on disk
   assert.match(

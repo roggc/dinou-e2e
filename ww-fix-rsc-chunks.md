@@ -153,6 +153,25 @@ const shouldRebuildSsr =
   hasClientChanges || ssrNeedsRecovery || !fs.existsSync(ssrOutfile);
 ```
 
+### 4. Exact SSR Sync for Shared Non-`"use client"` Dependencies (`ctxB` `metafile: true`)
+- **Additional issue caught during regression testing:** Editing a shared non-`"use client"` module (e.g., `src/lib/shared.ts` holding constants, helpers, or shared components) that is imported by a `"use client"` component updated the browser bundle (`isClientRelevant === true`) and `ctxA` (`hasServerChanges === true`), but previously left `hasClientChanges === false` — causing `ctxB` (`ssr-engine.mjs`) to stay on the old version and emit a React 19 hydration mismatch (`server rendered text didn't match the client`) on `F5` reload until a `"use client"` file was touched.
+- **Fix applied in `dinou/node/dev.js`:**
+  - Enabled `metafile: true` and `absWorkingDir: projectRoot` on `createSsrContext()` (`ctxB`).
+  - Added `ssrInputFiles`, `updateSsrInputFiles(result?.metafile)` (invoked on every successful `rebuildSsrEngine()`), and `isSsrTrackedFile(absFilePath)` to record the exact set of non-`node_modules` project files bundled into `ctxB` (case-insensitive normalized on Windows, stripping plugin namespaces while preserving drive letters).
+  - In `doRebuildBatch()`:
+    ```js
+    const isSsrSharedDep =
+      !isServerFile &&
+      !isCssFile &&
+      !isAssetFile &&
+      isSsrTrackedFile(absFilePath);
+
+    if (isClientFile || isSsrSharedDep || cssModuleClassesChanged || isAssetFile) {
+      hasClientChanges = true;
+    }
+    ```
+  - **Zero wasted rebuilds:** pure server-only helpers imported only by Server Components never enter `ctxB`'s `metafile.inputs`, so `isSsrTrackedFile()` returns `false` and `ctxB` is not rebuilt needlessly. Meanwhile, any shared helper/constant/component transitively imported by a `"use client"` module immediately syncs `ctxB` (`ssr-engine.mjs`) alongside the client bundle, eliminating dev hydration mismatches across Esbuild, Rollup, and Webpack.
+
 ### Why Combining Both Safeguards Is Safe and Non-Breaking
 - **While a syntax error exists (between Save 1 and Save 2):** `ctxA.rebuild()` / `ctxB.rebuild()` still fail and log the exact syntax error in the dev terminal, **without** deleting the last-known-good `rsc-engine.mjs` and `chunks/rsc/*.mjs` from disk — so background Server Functions and in-flight requests never throw misleading `ERR_MODULE_NOT_FOUND` errors.
 - **When the syntax error is fixed (Save 2):** `rscNeedsRecovery` / `ssrNeedsRecovery` guarantee both engines automatically recompile and reload in V8 on the user's normal fix save — even when the fixed file is `"use client"` (`hasServerChanges === false`) or server-only (`hasClientChanges === false`).
@@ -188,3 +207,8 @@ Please add automated tests covering the following dev-mode recovery scenarios:
 4. **Symmetric SSR recovery (`ssrNeedsRecovery`)**
    - Trigger a failure during a structure rebuild where `ctxB` fails, then fix a server-only or shared file.
    - Assert `ctxB` (`ssr-engine.mjs`) recovers automatically and SSR renders without error.
+
+5. **Clean incremental edit of a shared non-`"use client"` module imported by a `"use client"` component (zero hydration mismatch + zero wasted SSR rebuild for server-only helpers)**
+   - Edit `src/lib/shared.ts` (no `"use client"`, imported by `"use client"` `src/page.tsx`) without any syntax error or structure rebuild (`SHARED_V2` → `SHARED_V3`).
+   - Assert raw SSR HTML (`GET /`) immediately contains `SHARED_V3` and full browser reload hydrates with **zero** hydration mismatch errors.
+   - Edit a pure server-only helper (`src/lib/server-only-helper.ts`, imported only by a Server Component route `/server-only`) and assert `ssr-engine.mjs` mtime is **not** churned while `/server-only` reflects the updated server helper value.

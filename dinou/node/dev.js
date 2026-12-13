@@ -1744,7 +1744,9 @@ async function createSsrContext() {
   return esbuild.context({
     entryPoints: { "ssr-engine": path.join(devDir, "ssr-entry.mjs") },
     outdir: devDir,
+    absWorkingDir: projectRoot,
     write: false,
+    metafile: true,
     splitting: true,
     outExtension: { ".js": ".mjs" },
     chunkNames: "chunks/ssr/[name]-[hash]",
@@ -1797,6 +1799,38 @@ let initialEngineBuildPromise = null;
 let ssrSyncTimeout = null;
 let rscNeedsRecovery = false;
 let ssrNeedsRecovery = false;
+let ssrInputFiles = new Set();
+
+const isWinPlatform = process.platform === "win32";
+function normalizeSsrInputKey(filePath) {
+  const resolved = path.resolve(filePath);
+  return isWinPlatform ? resolved.toLowerCase() : resolved;
+}
+
+function updateSsrInputFiles(metafile) {
+  const nextSet = new Set();
+  if (!metafile || !metafile.inputs) {
+    ssrInputFiles = nextSet;
+    return;
+  }
+  for (const rawKey of Object.keys(metafile.inputs)) {
+    if (!rawKey || typeof rawKey !== "string") continue;
+    // Strip plugin namespaces (e.g. "ns:path") while preserving Windows drive letters ("C:/...")
+    const colonIdx = rawKey.indexOf(":");
+    const cleanKey = colonIdx > 1 ? rawKey.slice(colonIdx + 1) : rawKey;
+    const noQuery = cleanKey.split("?")[0].split("#")[0];
+    if (!noQuery) continue;
+    const absPath = path.resolve(projectRoot, noQuery);
+    if (/(?:^|[\\/])node_modules(?:[\\/]|$)/.test(absPath)) continue;
+    nextSet.add(normalizeSsrInputKey(absPath));
+  }
+  ssrInputFiles = nextSet;
+}
+
+function isSsrTrackedFile(absFilePath) {
+  if (!absFilePath) return false;
+  return ssrInputFiles.has(normalizeSsrInputKey(absFilePath));
+}
 
 const devChunksDirPrefix = path.join(devDir, "chunks") + path.sep;
 
@@ -1839,6 +1873,7 @@ async function rebuildSsrEngine() {
   try {
     const result = await ctxB.rebuild();
     writeEsbuildOutputs(result);
+    updateSsrInputFiles(result?.metafile);
     ssrNeedsRecovery = false;
     return result;
   } catch (err) {
@@ -2261,7 +2296,13 @@ async function doRebuildBatch(changesMap) {
         needsStyleRefresh = true;
       }
 
-      if (isClientFile || cssModuleClassesChanged || isAssetFile) {
+      const isSsrSharedDep =
+        !isServerFile &&
+        !isCssFile &&
+        !isAssetFile &&
+        isSsrTrackedFile(absFilePath);
+
+      if (isClientFile || isSsrSharedDep || cssModuleClassesChanged || isAssetFile) {
         hasClientChanges = true;
       }
       if (isServerFile || cssModuleClassesChanged || isAssetFile || (!isClientFile && !isCssFile)) {
