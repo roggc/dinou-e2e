@@ -1,19 +1,32 @@
-# Feature: Dinou Dev Build Error Overlay (`10.2.0`)
+# Feature: Dinou Dev Error Overlay (`10.2.0`)
 
 ## Summary
 
-Previously, when a compilation or syntax error occurred during `dinou dev` (in Esbuild, SWC, Rollup, Webpack, RSC `ctxA`, SSR `ctxB`, PostCSS/Tailwind, `tsconfig.json`, or `dinou.config.*`), the error was only logged to the terminal. Because Dinou preserves the last valid bundle on disk (`write: false` in `ctxA`/`ctxB` and in-memory client bundles), the browser silently kept rendering the stale working page — even across `F5` reloads — giving zero visual feedback in the browser.
+Previously, two major classes of errors during `dinou dev` never appeared visually in the browser:
+1. **Compilation / syntax / bundler errors** (Esbuild, SWC, Rollup, Webpack, RSC `ctxA`, SSR `ctxB`, PostCSS/Tailwind, `tsconfig.json`, `dinou.config.*`) were only printed to the terminal while the browser kept rendering the last valid bundle — even across `F5` reloads.
+2. **Client runtime, async, custom-boundary, and hydration issues** (`onClick`/`onSubmit`/`setTimeout` exceptions, unhandled Promise / Server Function rejections, React 19 `onRecoverableError` / `onCaughtError`, and React 19 hydration attribute diffs) never reached Dinou's root `ErrorBoundary` and were only visible if Chrome DevTools Console was open.
 
-This feature adds a zero-dependency **Dinou Dev Build Error Overlay** across all three client bundlers (**Esbuild**, **Rollup**, and **Webpack**) and all server/config pipelines in `dinou dev`:
+This feature adds a zero-dependency, **two-tier Dinou Dev Error Overlay** (`#dinou-dev-build-error-overlay`, Shadow DOM, **0 B in production**) across **Esbuild**, **Rollup**, and **Webpack**:
 
-- Displays an isolated **Shadow DOM** error overlay (`#dinou-dev-build-error-overlay`) directly in the browser on compilation errors, with source badge (`Client Bundle`, `RSC / Server`, `SSR Engine`, `CSS / Tailwind`, `tsconfig.json`, `dinou.config`), clickable-style `file:line:column` location pill, syntax-highlighted code frame with caret pointer (`^`), **Copy**, **Dismiss** (`Esc`), and structured `console.error` output.
-- **Multi-error pagination (`← 1 / N →`)**: when multiple distinct errors exist across compiler passes (e.g. an `"rsc"` file + a `"client"` file) or within a single Esbuild/Webpack compilation, the overlay header shows compact `← 1 / N →` pagination controls (also navigable via `ArrowLeft` / `ArrowRight` keys), while automatically deduplicating duplicate errors emitted at the same `file:line:column` by Client and SSR passes.
-- **Minimizable floating pill on Dismiss (`Esc`)**: clicking **Dismiss** or pressing `Escape` hides the full-screen modal so you can inspect the running app, leaving a sleek interactive rose badge (`1 Build Error` / `N Build Errors`, `#dinou-reopen-btn`) in the bottom-left corner to reopen the overlay at any time; fixing all errors removes the badge automatically.
-- **Persists across `F5` reloads and newly opened tabs** while the error remains active, via immediate WebSocket replay on client connection.
-- **Auto-dismisses** the instant all failing build sources compile cleanly (`build-ok`), without requiring a manual refresh.
-- **Zero production footprint (`0 B`) & hydration-safe mounting:** Esbuild and Rollup emit `/__hmr_client__.js` only in dev, and `client-webpack.jsx` loads `dev-error-overlay.js` dynamically strictly inside its `process.env.NODE_ENV !== "production"` guard. In the browser, mounting into `document.body` waits for `body[data-hydrated="true"]` (with a `1000ms` safety fallback) so `F5` replays never interfere with `hydrateRoot(document, app)`.
-- **Opt-out & secret protection:** Setting `DINOU_DEV_OVERLAY=false` (or `0`) disables the overlay unconditionally (useful for CI/E2E runs), and `buildCodeFrame()` refuses to read `.env*` files or paths outside `projectRoot`.
-- **Startup syntax error fallback**: if `dinou dev` starts with a pre-existing syntax error before any valid `rscModule`/`ssrModule` exists, HTTP HTML requests return a matching 500 error page connected to the HMR WebSocket that reloads automatically as soon as the error is fixed.
+- **Tier 1 — Build Errors (Rose `#e11d48`, blocking modal):**
+  - Opens automatically on compilation errors with source badge (`Client Bundle`, `RSC / Server`, `SSR Engine`, `CSS / Tailwind`, `tsconfig.json`, `dinou.config`), `file:line:column` location pill, syntax-highlighted code frame with caret pointer (`^`), **Copy**, **Dismiss** (`Esc`), and structured `console.error` output.
+  - **Multi-error pagination (`← 1 / N →`)**: flattens and deduplicates errors across compiler passes and multi-error Esbuild/Webpack builds (`ArrowLeft` / `ArrowRight` shortcuts), eliminating duplicate Client+SSR+RSC noise on the same `file:line:column`.
+  - **Minimizable & closable rose pill**: pressing `Esc` or **Dismiss** collapses the modal to a bottom-left pill (`● 1 Build Error` / `● N Build Errors` + `×`). Clicking the pill reopens the modal; clicking `×` hides the badge for the current view (reloading the page via `F5` or saving a still-broken file restores it).
+  - **Persists across `F5` reloads** via WebSocket replay, **auto-dismisses** on `build-ok`, and serves a matching auto-recovering 500 HTML page on cold-start syntax errors.
+
+- **Tier 2 — Runtime, Caught & Hydration Issues (Amber `#d97706`, non-blocking pill):**
+  - Captures all 4 runtime sources with **0 new dependencies, 0 extra HTTP endpoints, and 0 B in production**:
+    1. **`window.onerror`**: uncaught exceptions in event handlers (`onClick`, `onSubmit`, `onChange`), timers (`setTimeout`/`requestAnimationFrame`), WebSocket callbacks, and `reportError()` calls (with noise filtering for `ResizeObserver loop`, third-party extensions, `AbortError`, and opaque cross-origin `"Script error."`).
+    2. **`unhandledrejection`**: uncaught `async/await`, `fetch`, and unhandled Server Function rejections.
+    3. **React 19 `hydrateRoot` callbacks** (`onRecoverableError`, `onUncaughtError`, `onCaughtError`) in `client.jsx` & `client-webpack.jsx` with `componentStack` attached — deduplicated via `WeakSet` against `reportError()` and suppressed when Dinou's built-in red `Dinou Dev Error` screen (`data-dinou-dev-error-screen="true"`) is already visible, while giving one-click stack access on routes with a custom `error.tsx`.
+    4. **Passive React 19 Hydration Attribute Diff Observer**: taps `console.error` (always forwarding untouched), renders color-coded `-` / `+` diffs, and applies a strict 100%-match browser-extension classifier (`bis_skin_checked`, `bis_register`, `__processed_*`, Grammarly, ColorZilla, Dark Reader, `fdprocessedid`, LanguageTool, Video Speed Controller) showing an explanatory info banner only when 100% of mismatched attributes match known extensions.
+  - Appears non-blockingly as a **closable amber corner pill** (`● 1 Runtime Issue` / `● N Runtime Issues` / `● 1 Hydration Warning` + `×`) so it never interrupts UX or Playwright E2E assertions; clicking opens the Amber modal with pagination, duplicate occurrence counter (`×N`), cleaned stack + component stack, **Copy**, and **Dismiss** (`Esc`). Auto-clears on HMR `update`, `rsc-update`, `build-ok`, or clicking **`×`** on the pill.
+
+- **Zero production footprint (`0 B`), hydration-safe mounting, opt-out & secret protection:**
+  - Esbuild and Rollup emit `/__hmr_client__.js` only in dev; `client-webpack.jsx` loads `dev-error-overlay.js` dynamically strictly inside `if (process.env.NODE_ENV !== "production")`.
+  - DOM mounting waits for `body[data-hydrated="true"]` (with a `1000ms` safety fallback) so `F5` replays and initial warnings never interfere with `hydrateRoot(document, app)`.
+  - Setting `DINOU_DEV_OVERLAY=false` (or `0`) disables both server build-error broadcasts and client runtime collectors (propagated via `handler.js` bootstrap `window.__DINOU_DEV_OVERLAY_DISABLED__ = true` and HMR `{ type: "overlay-disabled" }`).
+  - `buildCodeFrame()` confines disk reads strictly inside `projectRoot` and refuses `.env*` files.
 
 ---
 
@@ -43,7 +56,9 @@ Two new HMR message types are added alongside `reload`, `style-update`, `rsc-upd
      ```
 2. **`{ type: "build-ok" }`**
    - Sent only when `devBuildErrors.size` transitions back to `0` (all failing sources compiled cleanly).
-   - Dismisses `#dinou-dev-build-error-overlay` and logs `[Dinou Dev] Build error resolved.` to the browser console.
+   - Dismisses `#dinou-dev-build-error-overlay`, clears stale runtime issues, and logs `[Dinou Dev] Build error resolved.` to the browser console.
+3. **`{ type: "overlay-disabled" }`**
+   - Sent on WebSocket connect when `DINOU_DEV_OVERLAY=false` (or `0`), ensuring client runtime collectors also stay disabled even if `.env` is toggled mid-session.
 
 ### Per-Source Error State (`devBuildErrors` Map)
 
@@ -63,13 +78,12 @@ Two new HMR message types are added alongside `reload`, `style-update`, `rsc-upd
 ### New Files
 
 1. **`dinou/core/dev-error-overlay.js`**
-   - Exports `showDinouBuildErrorOverlay(errorOrErrors)` and `clearDinouBuildErrorOverlay()`, and attaches `window.__DINOU_DEV_OVERLAY__ = { show, clear }`.
-   - Accepts either a single error object or an array of errors. When `errors.length > 1`, renders compact `← 1 / N →` pagination buttons (`#dinou-prev-btn`, `#dinou-pager-count`, `#dinou-next-btn`) in the header with wrap-around navigation and `ArrowLeft` / `ArrowRight` keyboard shortcuts.
-   - Deduplicates browser `console.error` output per active error session (`dinouLoggedErrorKeys`) so adding or fixing one error in a multi-error session never re-spams already-logged errors.
-   - Renders into a fixed full-viewport host `<div id="dinou-dev-build-error-overlay">` using an open Shadow DOM root (`z-index: 2147483647`) so host app CSS (Tailwind, resets, dark/light themes) can never break overlay styling.
-   - Highlights both standard `> line | ...` + `| ^^^` frames and SWC box frames (`│` / `|` followed by `·` / `:` carets).
-   - Supports **Copy** (clipboard, copying the currently viewed error) and **Dismiss** button / `Escape` key, which minimizes the overlay into an unobstructed bottom-left floating badge (`#dinou-reopen-btn`, `"1 Build Error"` / `"N Build Errors"`) that reopens the modal at the last active slide when clicked, and disappears completely on `build-ok`.
-   - Hydration-safe mount gate: delays DOM insertion until `document.body.getAttribute("data-hydrated") === "true"` (polling every `50ms`, max `1000ms` fallback), canceling the timer cleanly if `build-ok` arrives first.
+   - Exports `showDinouBuildErrorOverlay(errorOrErrors)`, `clearDinouBuildErrorOverlay()`, `reportDinouRuntimeError(err, meta)`, `clearDinouRuntimeIssues()`, and `classifyHydrationDiff(diffText)`, and attaches `window.__DINOU_DEV_OVERLAY__ = { show, clear, reportRuntime, clearRuntime, disable }`.
+   - Two-tier Shadow DOM UI inside `#dinou-dev-build-error-overlay` (`z-index: 2147483647`):
+     - **Build channel (Rose `#e11d48`)**: opens as modal, minimizes on Dismiss/`Esc` to a closable bottom-left pill (`#dinou-reopen-btn` + `#dinou-pill-close-btn` `×`). Clicking `×` hides the badge for the current view (recoverable via `F5` reload or next failed save).
+     - **Runtime / Caught / Hydration channel (Amber `#d97706`)**: opens non-blockingly as a closable bottom-left pill (`● N Runtime Issues` / `● 1 Hydration Warning` + `×`); clicking opens the Amber modal with pagination (`← 1 / N →` + `ArrowLeft`/`ArrowRight`), duplicate counter (`×N`), color-coded `-`/`+` hydration diff & strict 100%-match browser-extension banner, cleaned stack + React component stack, **Copy**, and **Dismiss** (`Esc`).
+   - Installs dev-only `window` `"error"`, `"unhandledrejection"`, and passive `console.error` React 19 hydration observers (`installDinouRuntimeCollectors()`), deduplicating via `WeakSet` + fingerprint (capped at 20 items) and filtering known browser noise (`ResizeObserver`, extension frames, opaque `"Script error."`, `AbortError`).
+   - Hydration-safe mount gate: delays DOM insertion until `document.body.getAttribute("data-hydrated") === "true"` (polling every `50ms`, max `1000ms` fallback).
    - Zero external dependencies.
 
 2. **`dinou/core/format-dev-build-error.js`**
@@ -84,15 +98,19 @@ Two new HMR message types are added alongside `reload`, `style-update`, `rsc-upd
    - Read `dinou/core/dev-error-overlay.js`, strip `export ` before `function` declarations (`.replace(/\bexport\s+(?=function\b)/g, "")`), and prepend it inline to `/__hmr_client__.js` so no extra HTTP request or bundler resolution is needed.
 
 4. **`dinou/esbuild/react-refresh/esm-hmr/client.js`** & **`dinou/rollup/react-refresh/esm-hmr/client.js`**
-   - Handle `data.type === "build-error"` (`window.__DINOU_DEV_OVERLAY__?.show(data.error)`), `data.type === "build-ok"` (`window.__DINOU_DEV_OVERLAY__?.clear()`), and clear the overlay on `data.type === "reload"`.
-   - Intentionally do **not** dismiss an active build error on `update` or `style-update` (only `build-ok` or `reload`).
+   - Handle `data.type === "overlay-disabled"`, `data.type === "build-error"`, `data.type === "build-ok"`, and clear the overlay on `data.type === "reload"`.
+   - Call `window.__DINOU_DEV_OVERLAY__?.clearRuntime?.()` on `rsc-update` and successful Fast Refresh `update` (without dismissing active Build Errors).
 
 5. **`dinou/esbuild/react-refresh/esm-hmr/server.js`** & **`dinou/rollup/react-refresh/esm-hmr/server.js`**
-   - Inside `EsmHmrEngine.connectClient(client)`: if `globalThis.__DINOU_DEV_BUILD_ERROR__` is set and `client.readyState === WebSocket.OPEN`, immediately send `{ type: "build-error", error: globalThis.__DINOU_DEV_BUILD_ERROR__ }`.
+   - Inside `EsmHmrEngine.connectClient(client)`: if `DINOU_DEV_OVERLAY=false|0`, sends `{ type: "overlay-disabled" }`; otherwise, if `globalThis.__DINOU_DEV_BUILD_ERRORS__` is non-empty, immediately replays `{ type: "build-error", error, errors }`.
 
-6. **`dinou/core/client-webpack.jsx`**
-   - Dynamically imports `import(/* webpackMode: "eager" */ "./dev-error-overlay.js")` strictly inside the existing `if (process.env.NODE_ENV !== "production" && ...)` WebSocket block so Webpack production builds tree-shake it to **0 B**.
-   - Handles `msg.type === "build-error"`, `msg.type === "build-ok"`, and clears overlay on `msg.type === "reload"` inside the `parsed.type === "dinou-hmr"` listener.
+6. **`dinou/core/client.jsx`** & **`dinou/core/client-webpack.jsx`**
+   - Stamp `data-dinou-dev-error-screen={isDev ? "true" : undefined}` on the root `ErrorBoundary` dev fallback container so `onCaughtError` suppresses redundant pills when Dinou's built-in red dev screen is already shown.
+   - In `onRecoverableError(error, errorInfo)`, `onUncaughtError(error, errorInfo)`, and `onCaughtError(error, errorInfo)`, forward errors + `componentStack` strictly under `if (process.env.NODE_ENV !== "production")` to `window.__DINOU_DEV_OVERLAY__?.reportRuntime` (`0 B` in prod).
+   - `client-webpack.jsx` dynamically imports `import(/* webpackMode: "eager" */ "./dev-error-overlay.js")` strictly inside `if (process.env.NODE_ENV !== "production")`, handles `overlay-disabled`, `build-error`, `build-ok`, `reload`, and clears runtime issues on `rsc-update`.
+
+7. **`dinou/core/handler.js`**
+   - In both main and error dev HTML bootstrap scripts, injects `window.__DINOU_DEV_OVERLAY_DISABLED__ = true;` when `DINOU_DEV_OVERLAY === "false" || "0"`.
 
 7. **`dinou/esbuild/helpers-esbuild/swc-disk-cache.js`**
    - Adds optional `options = {}` parameter to `transformToDisk(srcPath, projectRoot, options)` and `syncAllSwcFiles(srcDir, projectRoot, options)` invoking `options.onTransformError(err, normSrc, targetPath)` when SWC fails (while keeping the existing fallback behavior intact for unimported/orphan files).
@@ -131,7 +149,8 @@ Two new HMR message types are added alongside `reload`, `style-update`, `rsc-upd
 4. **Rollup / PostCSS / Webpack / Generic errors**: verifies each shape extracts `source`, `file`, `line`, `column`, `message`, and `frame` (including Webpack string `loc: "10:4-12"` not being misclassified as Rollup).
 5. **HMR `connectClient` replay**: verifies both Esbuild and Rollup `EsmHmrEngine.prototype.connectClient` send `{ type: "build-error", error }` immediately when `globalThis.__DINOU_DEV_BUILD_ERROR__` is set, and send nothing when `null`.
 6. **Startup HTML loop guard**: verifies `renderStartupBuildErrorHtml` embeds `renderedTs` so initial WS replay does not loop, and reloads on `build-ok` / `reload`.
-7. **Security & opt-out**: verifies `buildCodeFrame()` returns `""` for `.env`, `.env.local`, and files outside `projectRoot`, and verifies `DINOU_DEV_OVERLAY=false` suppresses `build-error` broadcasts and overlay mounting.
+7. **Security & opt-out**: verifies `buildCodeFrame()` returns `""` for `.env`, `.env.local`, and files outside `projectRoot`, and verifies `DINOU_DEV_OVERLAY=false` suppresses `build-error` broadcasts, emits `{ type: "overlay-disabled" }`, and disables runtime collectors.
+8. **Hydration extension classifier**: verifies `classifyHydrationDiff()` returns `likelyBrowserExtension: true` when 100% of `-`/`+` diff lines are known extension attributes (`bis_skin_checked`, `bis_register`, `fdprocessedid`, `data-gramm`), and `likelyBrowserExtension: false` whenever even one real app prop (`className`, `style`, etc.) is present.
 
 ### B. Playwright E2E Tests (across Esbuild, Rollup, and Webpack where applicable)
 1. **Client Component syntax error → overlay → auto-dismiss**:
@@ -160,8 +179,12 @@ Two new HMR message types are added alongside `reload`, `style-update`, `rsc-upd
    - Introduce an invalid CSS block in `src/app.css` → assert overlay shows the CSS error → fix `src/app.css` → assert overlay auto-dismisses and styles apply.
 6. **Zero hydration interference & production footprint**:
    - Trigger an active build error, reload (`page.reload()`), assert overlay appears **after** `body[data-hydrated="true"]` with zero React hydration mismatch console errors.
-   - Start `dinou dev` with `DINOU_DEV_OVERLAY=false`, introduce a syntax error, assert `#dinou-dev-build-error-overlay` is NOT mounted.
+   - Start `dinou dev` with `DINOU_DEV_OVERLAY=false`, introduce a syntax error and trigger an `onClick` runtime throw, assert `#dinou-dev-build-error-overlay` is NOT mounted.
    - Verify production builds (Esbuild, Rollup, Webpack) contain zero occurrences of `dinou-dev-build-error-overlay`.
+7. **Runtime & Caught Errors (Amber non-blocking pill + `×` close)**:
+   - Click a button whose `onClick` throws `new TypeError("Boom")` and another whose async handler rejects without `catch`: assert an amber pill (`#dinou-reopen-btn`, `"2 Runtime Issues"`) appears without blocking clicks; clicking `#dinou-reopen-btn` opens the Amber modal with `1 / 2` pagination, cleaned stack, Copy, and Dismiss (`Esc`); minimizing and clicking `#dinou-pill-close-btn` (`×`) clears and removes the pill cleanly.
+   - On a route with a custom `error.tsx`, trigger a render crash: assert the custom `error.tsx` UI stays visible AND the amber corner pill appears with `Caught by ErrorBoundary` + React Component Stack on click; on a route *without* `error.tsx`, assert Dinou's built-in red `Dinou Dev Error` renders without a redundant amber pill.
+   - Dismiss a Rose Build Error modal to its pill, click `#dinou-pill-close-btn` (`×`) to hide the pill, then `page.reload()` and assert the Build Error overlay is restored.
 
 ---
 
@@ -172,8 +195,8 @@ Two new HMR message types are added alongside `reload`, `style-update`, `rsc-upd
 
 ### Added
 
-- **Dev Build Error Overlay in the browser (`dinou dev`)**:
-  - Added a zero-dependency Shadow DOM build error overlay (`dinou/core/dev-error-overlay.js`) and unified multi-bundler error formatter (`dinou/core/format-dev-build-error.js`) supporting **Esbuild**, **Rollup**, **Webpack**, **SWC**, **PostCSS/Tailwind**, **RSC (`ctxA`)**, **SSR (`ctxB`)**, **`tsconfig.json`**, and **`dinou.config.*`**.
-  - Broadcasts `{ type: "build-error", error, errors }` and `{ type: "build-ok" }` over the dev HMR WebSocket so compilation/syntax errors appear immediately in the browser with file/line/column location, highlighted code frame, multi-error pagination (`← 1 / N →` + `ArrowLeft`/`ArrowRight` shortcuts), Copy, minimizable floating reopen badge on Dismiss (`Esc`), exact source-location reporting from RSC/SSR `onLoad` plugins (avoiding `.dinou/node-dev/route-modules.mjs` caller errors), same-location Client+SSR+RSC deduplication, and auto-dismiss as soon as all failing build sources compile cleanly.
-  - Replays active build errors immediately on WebSocket connection so errors remain visible across `F5` reloads and newly opened tabs, and serves a matching auto-recovering 500 error page if `dinou dev` starts with a pre-existing syntax error.
+- **Dev Error Overlay in the browser (`dinou dev`, zero dependencies, 0 B in production)**:
+  - Added a two-tier Shadow DOM dev error overlay (`dinou/core/dev-error-overlay.js`) and unified multi-bundler error formatter (`dinou/core/format-dev-build-error.js`) supporting **Esbuild**, **Rollup**, **Webpack**, **SWC**, **PostCSS/Tailwind**, **RSC (`ctxA`)**, **SSR (`ctxB`)**, **`tsconfig.json`**, and **`dinou.config.*`**.
+  - **Build Errors (Rose modal):** broadcasts `{ type: "build-error", error, errors }` and `{ type: "build-ok" }` over the dev HMR WebSocket with file/line/column location, highlighted code frames (blocking `.env*` and out-of-root paths), multi-error pagination (`← 1 / N →` + `ArrowLeft`/`ArrowRight`), exact source-location reporting from RSC/SSR `onLoad` plugins, Client+SSR+RSC deduplication, minimizable & closable corner pill (`×`), hydration-safe `F5` reload replay, and cold-start auto-recovering 500 error HTML.
+  - **Runtime, Caught & Hydration Issues (Amber non-blocking pill):** captures uncaught event-handler/timer errors (`window.onerror`), unhandled Promise/Server Function rejections (`unhandledrejection`), React 19 `hydrateRoot` callbacks (`onRecoverableError`, `onUncaughtError`, `onCaughtError` with Component Stack, coexisting cleanly with both custom `error.tsx` and Dinou's built-in dev error screen), and React 19 hydration attribute diffs with a strict 100%-match browser-extension classifier (`bis_skin_checked`, Grammarly, Dark Reader, etc.). Auto-clears on HMR updates or via the pill's `×` button, and can be disabled entirely via `DINOU_DEV_OVERLAY=false`.
 ```
