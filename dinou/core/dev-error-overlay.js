@@ -38,7 +38,15 @@ let dinouOverlayKeyHandler = null;
 let dinouOverlayHadActiveError = false;
 let dinouOverlayErrors = [];
 let dinouOverlayActiveIndex = 0;
+let dinouHydrationWaitTimer = null;
 const dinouLoggedErrorKeys = new Set();
+
+function cancelDinouHydrationWait() {
+  if (dinouHydrationWaitTimer !== null) {
+    clearInterval(dinouHydrationWaitTimer);
+    dinouHydrationWaitTimer = null;
+  }
+}
 
 function getOverlayErrorConsoleKey(err) {
   return `${err?.file || ""}:${err?.line || 0}:${err?.column || 0}:${err?.message || ""}`;
@@ -496,6 +504,7 @@ function renderDinouOverlayAt(index) {
 
 export function clearDinouBuildErrorOverlay() {
   if (typeof document === "undefined") return;
+  cancelDinouHydrationWait();
   dismissDinouOverlayElement();
   dinouOverlayErrors = [];
   dinouOverlayActiveIndex = 0;
@@ -542,7 +551,26 @@ export function showDinouBuildErrorOverlay(errorOrErrors) {
     }
   }
 
-  renderDinouOverlayAt(0);
+  // Never mutate document.body before hydrateRoot(document, app) completes (prevents
+  // spurious React hydration warnings on F5 reloads while an error is active).
+  cancelDinouHydrationWait();
+  if (document.body?.getAttribute("data-hydrated") === "true") {
+    renderDinouOverlayAt(0);
+    return;
+  }
+
+  let attempts = 0;
+  dinouHydrationWaitTimer = setInterval(() => {
+    attempts++;
+    if (dinouOverlayErrors.length === 0) {
+      cancelDinouHydrationWait();
+      return;
+    }
+    if (document.body?.getAttribute("data-hydrated") === "true" || attempts >= 20) {
+      cancelDinouHydrationWait();
+      renderDinouOverlayAt(0);
+    }
+  }, 50);
 }
 
 if (typeof window !== "undefined") {

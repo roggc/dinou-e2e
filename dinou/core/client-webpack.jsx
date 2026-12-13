@@ -29,10 +29,6 @@ import {
   pruneOrphanedSsrStreams,
 } from "./slot.js";
 import { DINOU_LAYOUTS } from "dinou/generated-layouts";
-import {
-  showDinouBuildErrorOverlay,
-  clearDinouBuildErrorOverlay,
-} from "./dev-error-overlay.js";
 
 // ====================================================================
 // 1. GLOBAL STATE (Outside the component)
@@ -2277,6 +2273,9 @@ if (
     const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${wsProtocol}//${window.location.hostname}:${hmrPort}/ws`;
     const ws = new WebSocket(wsUrl);
+    const devOverlayPromise = import(/* webpackMode: "eager" */ "./dev-error-overlay.js").catch(
+      () => null,
+    );
 
     const applyStyleUpdate = (targetUrl) => {
       const cleanTarget = targetUrl ? targetUrl.split("?")[0] : "";
@@ -2309,17 +2308,17 @@ if (
         if (parsed.type === "dinou-hmr" && parsed.data) {
           const msg = parsed.data;
           if (msg.type === "build-error") {
-            showDinouBuildErrorOverlay(
-              Array.isArray(msg.errors) && msg.errors.length > 0 ? msg.errors : msg.error,
-            );
+            const payload =
+              Array.isArray(msg.errors) && msg.errors.length > 0 ? msg.errors : msg.error;
+            devOverlayPromise.then((mod) => mod?.showDinouBuildErrorOverlay?.(payload));
             return;
           }
           if (msg.type === "build-ok") {
-            clearDinouBuildErrorOverlay();
+            devOverlayPromise.then((mod) => mod?.clearDinouBuildErrorOverlay?.());
             return;
           }
           if (msg.type === "reload") {
-            clearDinouBuildErrorOverlay();
+            window.__DINOU_DEV_OVERLAY__?.clear?.();
             window.location.reload();
             return;
           }

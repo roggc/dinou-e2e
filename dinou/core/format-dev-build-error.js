@@ -93,8 +93,50 @@ export function buildSingleLineFrame(lineText, line, column = 1, length = 1) {
   ].join("\n");
 }
 
-export function buildCodeFrame(absPath, line, column = 1, length = 1, contextLines = 2) {
+function isSensitiveOrOutsideProject(absPath, projectRoot) {
+  if (!absPath) return true;
+  const base = path.basename(absPath).toLowerCase();
+  if (/^\.env(?:\.|$)/i.test(base)) {
+    return true;
+  }
+  if (!projectRoot) return false;
+  try {
+    const resolvedFile = path.resolve(absPath);
+    const resolvedRoot = path.resolve(projectRoot);
+    const isWin = process.platform === "win32";
+    const norm = (p) => (isWin ? p.toLowerCase() : p);
+    const rootPrefix = norm(resolvedRoot).endsWith(path.sep)
+      ? norm(resolvedRoot)
+      : norm(resolvedRoot) + path.sep;
+    if (!norm(resolvedFile).startsWith(rootPrefix)) {
+      return true;
+    }
+    if (fs.existsSync(resolvedFile)) {
+      const realFile = fs.realpathSync(resolvedFile);
+      const realRoot = fs.realpathSync(resolvedRoot);
+      const realPrefix = norm(realRoot).endsWith(path.sep)
+        ? norm(realRoot)
+        : norm(realRoot) + path.sep;
+      if (!norm(realFile).startsWith(realPrefix)) {
+        return true;
+      }
+    }
+  } catch (e) {
+    return true;
+  }
+  return false;
+}
+
+export function buildCodeFrame(
+  absPath,
+  line,
+  column = 1,
+  length = 1,
+  contextLines = 2,
+  projectRoot = null,
+) {
   if (!absPath || !line || line < 1) return "";
+  if (isSensitiveOrOutsideProject(absPath, projectRoot)) return "";
   try {
     if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) return "";
     const raw = fs.readFileSync(absPath, "utf8");
@@ -130,10 +172,11 @@ export function buildCodeFrame(absPath, line, column = 1, length = 1, contextLin
   }
 }
 
-function tryBuildMirrorSafeFrame(mappedFile, wasMirror, line, column, length, lineText) {
+function tryBuildMirrorSafeFrame(mappedFile, wasMirror, line, column, length, lineText, projectRoot) {
   if (!line || line < 1) return "";
+  if (isSensitiveOrOutsideProject(mappedFile, projectRoot)) return "";
   if (!wasMirror) {
-    const diskFrame = buildCodeFrame(mappedFile, line, column, length);
+    const diskFrame = buildCodeFrame(mappedFile, line, column, length, 2, projectRoot);
     if (diskFrame) return diskFrame;
   } else if (mappedFile && fs.existsSync(mappedFile)) {
     try {
@@ -144,7 +187,7 @@ function tryBuildMirrorSafeFrame(mappedFile, wasMirror, line, column, length, li
         typeof target === "string" &&
         (!lineText || target.trim() === String(lineText).trim() || target.includes(String(lineText).trim()))
       ) {
-        const diskFrame = buildCodeFrame(mappedFile, line, column, length);
+        const diskFrame = buildCodeFrame(mappedFile, line, column, length, 2, projectRoot);
         if (diskFrame) return diskFrame;
       }
     } catch (e) {}
@@ -216,7 +259,7 @@ function parseSwcError(err, projectRoot) {
       : path.resolve(projectRoot, file)
     : "";
   const mapped = mapSwcMirrorToSource(absFile, projectRoot);
-  let frame = absFile && line ? buildCodeFrame(mapped.file, line, column || 1, caretLen) : "";
+  let frame = absFile && line ? buildCodeFrame(mapped.file, line, column || 1, caretLen, 2, projectRoot) : "";
 
   if (!frame) {
     const boxStart = lines.findIndex((l) => l.includes("╭─[") || l.includes(",-["));
@@ -249,7 +292,7 @@ function parsePostCssError(cssErr, projectRoot) {
   const line = Number(cssErr.line || cssErr.input?.line) || 0;
   const column = Number(cssErr.column || cssErr.input?.column) || 0;
   const message = stripAnsi(cssErr.reason || cssErr.message || "CSS syntax error").trim();
-  let frame = absFile && line ? buildCodeFrame(absFile, line, column || 1, 1) : "";
+  let frame = absFile && line ? buildCodeFrame(absFile, line, column || 1, 1, 2, projectRoot) : "";
   if (!frame && typeof cssErr.showSourceCode === "function") {
     try {
       frame = stripAnsi(cssErr.showSourceCode(false) || "");
@@ -302,7 +345,7 @@ function parseWebpackError(wpErr, projectRoot) {
   } else {
     message = msgLines.slice(0, 6).join("\n").trim();
     if (absFile && line) {
-      frame = buildCodeFrame(absFile, line, column || 1, 1);
+      frame = buildCodeFrame(absFile, line, column || 1, 1, 2, projectRoot);
     }
   }
 
@@ -349,6 +392,7 @@ function formatEsbuildItem(item, err, base, projectRoot) {
       column,
       length,
       loc.lineText,
+      projectRoot,
     );
     return {
       ...base,
@@ -465,7 +509,7 @@ export function formatDevBuildErrors(
     const message = stripAnsi(err.message || "Rollup build error").trim();
     const frame =
       (err.frame ? stripAnsi(err.frame).trimEnd() : "") ||
-      (mapped.file && line ? buildCodeFrame(mapped.file, line, column || 1, 1) : "");
+      (mapped.file && line ? buildCodeFrame(mapped.file, line, column || 1, 1, 2, projectRoot) : "");
     return [
       {
         ...makeBase(),

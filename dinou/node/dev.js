@@ -1940,7 +1940,18 @@ function getErrorListLocationSignature(errors) {
   return errors.map((e) => getDevBuildErrorLocationKey(e)).join("|");
 }
 
+function isDevOverlayDisabled() {
+  const val = process.env.DINOU_DEV_OVERLAY;
+  return val === "false" || val === "0";
+}
+
 function reportDevBuildError(source, err) {
+  if (isDevOverlayDisabled()) {
+    devBuildErrors.clear();
+    globalThis.__DINOU_DEV_BUILD_ERRORS__ = [];
+    globalThis.__DINOU_DEV_BUILD_ERROR__ = null;
+    return [];
+  }
   const formattedList = formatDevBuildErrors(err, { source, projectRoot });
   const prevSig = getErrorListLocationSignature(globalThis.__DINOU_DEV_BUILD_ERRORS__);
 
@@ -2010,6 +2021,12 @@ function reportDevBuildError(source, err) {
 }
 
 function clearDevBuildError(source) {
+  if (isDevOverlayDisabled()) {
+    devBuildErrors.clear();
+    globalThis.__DINOU_DEV_BUILD_ERRORS__ = [];
+    globalThis.__DINOU_DEV_BUILD_ERROR__ = null;
+    return;
+  }
   if (!devBuildErrors.delete(source)) return;
   const prevSig = getErrorListLocationSignature(globalThis.__DINOU_DEV_BUILD_ERRORS__);
   const remaining = getActiveDevBuildErrors();
