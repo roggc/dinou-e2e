@@ -1001,14 +1001,30 @@ export function HsPprAutomatedSuiteRunner() {
       await fetch("/t-rigurous-hs-ppr/ttl-ppr?ttlmode=ttl-trigger", {
         headers: { Accept: "text/html" },
         credentials: "same-origin",
+        cache: "no-store",
       });
-      await new Promise((r) => setTimeout(r, 300));
 
-      const wireRes = await fetch("/t-rigurous-hs-ppr/ttl-ppr?ttlmode=ttl-verified", {
-        headers: { Accept: "text/html" },
-        credentials: "same-origin",
-      });
-      const { shell, stream } = splitPprWire(await wireRes.text());
+      // Poll SWR completion cleanly instead of a fixed 300ms sleep (Deno/CI background PPR writes can exceed 300ms)
+      let shell = "";
+      let stream = "";
+      const ttl11Deadline = Date.now() + 6000;
+      while (Date.now() < ttl11Deadline) {
+        await new Promise((r) => setTimeout(r, 250));
+        const wireRes = await fetch("/t-rigurous-hs-ppr/ttl-ppr?ttlmode=ttl-verified", {
+          headers: { Accept: "text/html" },
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const split = splitPprWire(await wireRes.text());
+        shell = split.shell;
+        stream = split.stream;
+        if (
+          extractIdText(shell, "hsppr-ttl-layout-seq") === "501" &&
+          extractIdText(shell, "hsppr-ttl-layout-props-seq") === "501"
+        ) {
+          break;
+        }
+      }
       if (
         extractIdText(shell, "hsppr-ttl-layout-seq") !== "501" ||
         extractIdText(shell, "hsppr-ttl-layout-props-seq") !== "501"
@@ -1110,14 +1126,30 @@ export function HsPprAutomatedSuiteRunner() {
       await fetch("/t-rigurous-hs-ppr/page-ttl-ppr?ptmode=pt-trigger", {
         headers: { Accept: "text/html" },
         credentials: "same-origin",
+        cache: "no-store",
       });
-      await new Promise((r) => setTimeout(r, 300));
 
-      const wireRes = await fetch("/t-rigurous-hs-ppr/page-ttl-ppr?ptmode=pt-verified", {
-        headers: { Accept: "text/html" },
-        credentials: "same-origin",
-      });
-      const { shell, stream } = splitPprWire(await wireRes.text());
+      // Poll SWR completion cleanly instead of a fixed 300ms sleep (Deno/CI background PPR writes can exceed 300ms)
+      let shell = "";
+      let stream = "";
+      const ttl12Deadline = Date.now() + 6000;
+      while (Date.now() < ttl12Deadline) {
+        await new Promise((r) => setTimeout(r, 250));
+        const wireRes = await fetch("/t-rigurous-hs-ppr/page-ttl-ppr?ptmode=pt-verified", {
+          headers: { Accept: "text/html" },
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const split = splitPprWire(await wireRes.text());
+        shell = split.shell;
+        stream = split.stream;
+        if (
+          extractIdText(shell, "hsppr-page-ttl-shell-seq") === "502" &&
+          extractIdText(shell, "hsppr-page-ttl-props-seq") === "502"
+        ) {
+          break;
+        }
+      }
 
       await hspprMutateState({
         l1LayoutSeq: 301,

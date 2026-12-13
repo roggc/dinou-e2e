@@ -7439,13 +7439,25 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       if ((await page.locator("#hsppr-suite-summary").textContent())?.trim() === "READY") {
         await page.click("#hsppr-run-all-btn");
       }
-      await expect(page.locator("#hsppr-suite-summary")).toHaveText("DONE: 12/12 PASSED, 0 FAILED", {
-        timeout: 90000,
-      });
+      await expect
+        .poll(
+          async () => (await page.locator("#hsppr-suite-summary").textContent())?.trim() ?? "",
+          { timeout: 90000 }
+        )
+        .toMatch(/^DONE:/);
 
       for (let i = 1; i <= 12; i++) {
-        await expect(page.locator(`#hsppr-test-status-${i}`)).toHaveText("PASSED");
+        const status = (await page.locator(`#hsppr-test-status-${i}`).textContent())?.trim();
+        const detail =
+          (await page
+            .locator(`#hsppr-test-detail-${i}`)
+            .textContent()
+            .catch(() => "")) ?? "";
+        expect(status, `Step #${i} failed: ${detail}`).toBe("PASSED");
       }
+      await expect(page.locator("#hsppr-suite-summary")).toHaveText(
+        "DONE: 12/12 PASSED, 0 FAILED"
+      );
 
       // Hard reload (F5) after revalidateLayout & revalidatePage to verify lazy shell.html re-composition & zero hydration mismatch
       const layoutSeqBeforeReload = Number(await page.locator("#hsppr-l1-layout-seq").textContent());
