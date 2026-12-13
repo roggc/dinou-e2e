@@ -1128,8 +1128,8 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           erroredPageCacheKeys.add(url);
           if (
             process.env.NODE_ENV !== "production" &&
-            !isPrefetch &&
-            typeof window !== "undefined"
+            typeof window !== "undefined" &&
+            (!isPrefetch || getCurrentRoute() === url)
           ) {
             const rawDevErr = res.headers.get("x-dinou-dev-error");
             if (rawDevErr) {
@@ -1370,8 +1370,8 @@ const getLayoutPayload = (layoutKey, searchPart = "", version = 0, isPrefetch = 
             erroredLayoutCacheKeys.add(cacheKey);
             if (
               process.env.NODE_ENV !== "production" &&
-              !isPrefetch &&
-              typeof window !== "undefined"
+              typeof window !== "undefined" &&
+              (!isPrefetch || getLayoutKey(window.location.pathname) === layoutKey)
             ) {
               const rawDevErr = res.headers.get("x-dinou-dev-error");
               if (rawDevErr) {

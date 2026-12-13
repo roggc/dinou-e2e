@@ -241,8 +241,19 @@ export default function CounterPanel() {
 `;
 }
 
-function makeHomePageSource(serverLabel: string) {
-  return `import CounterPanel from "./counter";
+function makeHomePageSource(serverLabel: string, includeLinks = false) {
+  const linkImport = includeLinks ? `import { Link } from "dinou";\n` : "";
+  const navLinks = includeLinks
+    ? `      <nav data-testid="overlay-nav">
+        <Link data-testid="link-server-crash-custom" href="/server-crash-custom">
+          Server Crash Custom
+        </Link>
+        <Link data-testid="link-server-crash-default" href="/server-crash-default">
+          Server Crash Default
+        </Link>
+      </nav>\n`
+    : "";
+  return `${linkImport}import CounterPanel from "./counter";
 
 export default function HomePage() {
   return (
@@ -251,7 +262,7 @@ export default function HomePage() {
       <div data-testid="css-box" className="overlay-styled-box">
         CSS Probe
       </div>
-      <CounterPanel />
+${navLinks}      <CounterPanel />
     </main>
   );
 }
@@ -313,7 +324,7 @@ export async function pingOverlayAction(tag: string) {
     path.join(tmpApp, "src/page.tsx"),
     brokenInitialPage
       ? `export default function BrokenColdStartPage() {\n  const coldBroken = ;\n  return <div>{coldBroken}</div>;\n}\n`
-      : makeHomePageSource("SERVER_OK_V1")
+      : makeHomePageSource("SERVER_OK_V1", includeExtraRoutes)
   );
 
   if (includeExtraRoutes) {
@@ -435,6 +446,57 @@ export default function HydrationWarnPage() {
       <HydrationProbe />
     </main>
   );
+}
+`
+    );
+
+    // Server Component crash route WITH custom error.tsx (dynamic -> runs at request time)
+    fs.mkdirSync(path.join(tmpApp, "src/server-crash-custom"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(tmpApp, "src/server-crash-custom/page_functions.ts"),
+      `export const dynamic = true;\n`
+    );
+    fs.writeFileSync(
+      path.join(tmpApp, "src/server-crash-custom/error.tsx"),
+      `"use client";
+
+import { Link } from "dinou";
+
+export default function ServerCustomErrorFallback({ error }: { error: Error }) {
+  return (
+    <section data-testid="server-custom-error-fallback">
+      <h2>Server Custom Error UI</h2>
+      <p data-testid="server-custom-error-msg">{error?.message}</p>
+      <Link data-testid="link-back-home" href="/">
+        Back Home
+      </Link>
+    </section>
+  );
+}
+`
+    );
+    fs.writeFileSync(
+      path.join(tmpApp, "src/server-crash-custom/page.tsx"),
+      `export default async function ServerCrashCustomPage() {
+  throw new Error("ServerCustomBoom");
+}
+`
+    );
+
+    // Server Component crash route WITHOUT error.tsx (dynamic -> runs at request time)
+    fs.mkdirSync(path.join(tmpApp, "src/server-crash-default"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(tmpApp, "src/server-crash-default/page_functions.ts"),
+      `export const dynamic = true;\n`
+    );
+    fs.writeFileSync(
+      path.join(tmpApp, "src/server-crash-default/page.tsx"),
+      `export default async function ServerCrashDefaultPage() {
+  throw new Error("ServerDefaultBoom");
 }
 `
     );
@@ -872,9 +934,98 @@ test.describe("🔥 Dev Error Overlay Two-Tier E2E Suite (10.2.0 / ww-feat-error
       await expect(overlay).toHaveCount(0);
 
       // Route WITHOUT error.tsx -> Dinou's built-in red dev screen suppresses Amber pill
+      // with ZERO single-frame flash (verified via pre-click MutationObserver + SlotErrorCommitNotifier)
       await page.goto(`${baseUrl}/caught-default`);
       await waitHydrated(page);
+      await page.evaluate(() => {
+        (window as any).__DINOU_OVERLAY_FLASH_COUNT__ = 0;
+        const obs = new MutationObserver(() => {
+          if (document.getElementById("dinou-dev-build-error-overlay")) {
+            (window as any).__DINOU_OVERLAY_FLASH_COUNT__ += 1;
+          }
+        });
+        obs.observe(document.documentElement, { childList: true, subtree: true });
+        (window as any).__DINOU_FLASH_OBS__ = obs;
+      });
       await page.getByTestId("btn-crash-default").click();
+      await expect(
+        page.locator('[data-dinou-dev-error-screen="true"]')
+      ).toBeVisible({ timeout: 15000 });
+      await page.waitForTimeout(400);
+      await expect(overlay).toHaveCount(0);
+      const clientFlashCount = await page.evaluate(() => {
+        (window as any).__DINOU_FLASH_OBS__?.disconnect?.();
+        return (window as any).__DINOU_OVERLAY_FLASH_COUNT__;
+      });
+      expect(clientFlashCount).toBe(0);
+
+      // =====================================================================
+      // 2D. Server Component crash WITH custom error.tsx:
+      //     (i) SPA <Link> navigation (x-dinou-dev-error header) -> Amber "1 Server Error"
+      //         -> <Link> back to / auto-clears pill via navigate()
+      //     (ii) Direct SSR load (window.__DINOU_ERROR_MESSAGE__) -> Amber "1 Server Error"
+      // =====================================================================
+      await page.goto(baseUrl);
+      await waitHydrated(page);
+      await expect(overlay).toHaveCount(0);
+
+      // (i) SPA navigation to crashing Server Component with custom error.tsx
+      await page.getByTestId("link-server-crash-custom").click();
+      await expect(page.getByTestId("server-custom-error-fallback")).toBeVisible({
+        timeout: 15000,
+      });
+      await expect(page.getByTestId("server-custom-error-msg")).toContainText(
+        "ServerCustomBoom"
+      );
+      await expect(reopenBtn).toBeVisible({ timeout: 10000 });
+      await expect(reopenBtn).toContainText("1 Server Error");
+      await reopenBtn.click();
+      await expect(modalCard).toHaveAttribute("data-channel", "runtime");
+      await expect(overlay.locator(".badge-source")).toHaveText(
+        "Server Error (caught by error.tsx)"
+      );
+      await expect(overlay.locator(".message")).toContainText("ServerCustomBoom");
+      await expect(overlay.locator(".stack")).toBeVisible();
+
+      // Minimize modal and SPA-navigate back to healthy / -> pill clears automatically
+      await page.keyboard.press("Escape");
+      await expect(reopenBtn).toBeVisible();
+      await page.getByTestId("link-back-home").click();
+      await expect(page.getByTestId("server-marker")).toHaveText("SERVER_OK_V1", {
+        timeout: 15000,
+      });
+      await expect(overlay).toHaveCount(0, { timeout: 10000 });
+
+      // (ii) Direct SSR load (page.goto / F5) on crashing Server Component with custom error.tsx
+      await page.goto(`${baseUrl}/server-crash-custom`);
+      await waitHydrated(page);
+      await expect(page.getByTestId("server-custom-error-fallback")).toBeVisible({
+        timeout: 15000,
+      });
+      await expect(reopenBtn).toBeVisible({ timeout: 10000 });
+      await expect(reopenBtn).toContainText("1 Server Error");
+      await reopenBtn.click();
+      await expect(modalCard).toHaveAttribute("data-channel", "runtime");
+      await expect(overlay.locator(".badge-source")).toHaveText(
+        "Server Error (caught by error.tsx)"
+      );
+      await expect(overlay.locator(".message")).toContainText("ServerCustomBoom");
+      await expect(overlay.locator(".stack")).toBeVisible();
+
+      // =====================================================================
+      // 2E. Server Component crash WITHOUT error.tsx (direct SSR & SPA <Link>):
+      //     Built-in red Dinou Dev Error screen renders with NO Amber pill
+      // =====================================================================
+      await page.goto(`${baseUrl}/server-crash-default`);
+      await expect(
+        page.locator('[data-dinou-dev-error-screen="true"]')
+      ).toBeVisible({ timeout: 15000 });
+      await page.waitForTimeout(400);
+      await expect(overlay).toHaveCount(0);
+
+      await page.goto(baseUrl);
+      await waitHydrated(page);
+      await page.getByTestId("link-server-crash-default").click();
       await expect(
         page.locator('[data-dinou-dev-error-screen="true"]')
       ).toBeVisible({ timeout: 15000 });
@@ -1123,7 +1274,9 @@ test.describe("🔥 Dev Error Overlay Two-Tier E2E Suite (10.2.0 / ww-feat-error
     for (const bundler of ["esbuild", "rollup", "webpack"] as const) {
       const tmpProd = createFixtureDir(`tmp-prod-overlay-check-${bundler}-`);
       try {
-        createOverlayFixtureApp(tmpProd, { includeExtraRoutes: false });
+        createOverlayFixtureApp(tmpProd, {
+          includeExtraRoutes: bundler === "esbuild",
+        });
         const buildRes = spawnSync(
           process.execPath,
           [CLI_PATH, `build:node:${bundler}`],
@@ -1164,10 +1317,16 @@ test.describe("🔥 Dev Error Overlay Two-Tier E2E Suite (10.2.0 / ww-feat-error
           `Found dev overlay code in ${bundler} production bundles`
         ).toEqual([]);
 
-        // Client bundles (.dinou/public and .dinou/dist3) must also have 0 __DINOU_DEV_OVERLAY__ refs
+        // Client bundles (.dinou/public and .dinou/dist3) must have 0 dev overlay/slot-hook/header refs
         const clientDirs = [
           path.join(tmpProd, ".dinou", "public"),
           path.join(tmpProd, ".dinou", "dist3"),
+        ];
+        const forbiddenClientSymbols = [
+          "__DINOU_DEV_OVERLAY__",
+          "__DINOU_SLOT_ERROR_PENDING__",
+          "__DINOU_ON_SLOT_ERROR_COMMITTED__",
+          "x-dinou-dev-error",
         ];
         const clientHits: string[] = [];
         let clientFileCount = 0;
@@ -1175,16 +1334,71 @@ test.describe("🔥 Dev Error Overlay Two-Tier E2E Suite (10.2.0 / ww-feat-error
           for (const file of collectJsFiles(dir)) {
             clientFileCount++;
             const content = fs.readFileSync(file, "utf8");
-            if (content.includes("__DINOU_DEV_OVERLAY__")) {
-              clientHits.push(path.relative(tmpProd, file));
+            for (const sym of forbiddenClientSymbols) {
+              if (content.includes(sym)) {
+                clientHits.push(`${path.relative(tmpProd, file)} (${sym})`);
+              }
             }
           }
         }
         expect(clientFileCount).toBeGreaterThan(0);
         expect(
           clientHits,
-          `Found __DINOU_DEV_OVERLAY__ reference in ${bundler} production client bundles`
+          `Found dev overlay symbols in ${bundler} production client bundles`
         ).toEqual([]);
+
+        // For esbuild production server, verify x-dinou-dev-error header is NEVER exposed on RSC errors
+        if (bundler === "esbuild") {
+          const { port: prodPort } = await getFreePortPair();
+          const prodBaseUrl = `http://localhost:${prodPort}`;
+          let prodProc: ReturnType<typeof spawn> | null = null;
+          let prodLogs = "";
+          try {
+            prodProc = spawn(
+              process.execPath,
+              [CLI_PATH, "start:node:esbuild"],
+              {
+                cwd: tmpProd,
+                detached: process.platform !== "win32",
+                env: {
+                  ...process.env,
+                  NODE_ENV: "production",
+                  PORT: String(prodPort),
+                },
+                stdio: ["ignore", "pipe", "pipe"],
+              }
+            );
+            prodProc.stdout?.on("data", (d) => (prodLogs += d.toString()));
+            prodProc.stderr?.on("data", (d) => (prodLogs += d.toString()));
+
+            await expect
+              .poll(
+                async () => {
+                  if (prodProc && prodProc.exitCode !== null) {
+                    throw new Error(
+                      `Production server exited early:\n${prodLogs}`
+                    );
+                  }
+                  try {
+                    const res = await fetch(`${prodBaseUrl}/`);
+                    return res.status === 200;
+                  } catch {
+                    return false;
+                  }
+                },
+                { timeout: 30000, intervals: [200] }
+              )
+              .toBe(true);
+
+            const rscErrRes = await fetch(
+              `${prodBaseUrl}/____rsc_page____/server-crash-custom`
+            );
+            expect(rscErrRes.headers.get("x-dinou-has-error")).toBe("true");
+            expect(rscErrRes.headers.get("x-dinou-dev-error")).toBeNull();
+          } finally {
+            killProcessTree(prodProc);
+          }
+        }
       } finally {
         removeDirSafe(tmpProd);
       }
