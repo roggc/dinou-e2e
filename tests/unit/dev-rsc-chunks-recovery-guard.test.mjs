@@ -164,4 +164,12 @@ test("dinou/node/dev.js uses write:false on ctxA & ctxB and routes all rebuilds 
     /fs\.rmSync\(path\.join\(devDir,\s*["']chunks["']\)/,
     "Startup cleanup must prune stale .dinou/node-dev/chunks once on boot"
   );
+
+  // Failed rebuilds in doRebuildBatch() must discard stale pending HMR broadcasts
+  const rebuildBatchSrc = extractFunctionSource(source, "doRebuildBatch");
+  assert.match(
+    rebuildBatchSrc,
+    /catch\s*\([^)]*\)\s*\{[\s\S]*pendingBroadcastReload\s*=\s*false\s*;[\s\S]*pendingBroadcastRscPaths\.clear\(\)/,
+    "doRebuildBatch() catch block must clear pendingBroadcastReload and pendingBroadcastRscPaths on failed rebuilds"
+  );
 });

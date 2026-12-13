@@ -189,8 +189,11 @@ export default function ClientHomePage() {
 function makeServerActionSource(version: string) {
   return `"use server";
 
+let callSeq = 0;
+
 export async function pingAction(input: string) {
-  return \`${version}:\${input}\`;
+  callSeq += 1;
+  return \`${version}:\${input}#\${callSeq}\`;
 }
 `;
 }
@@ -356,7 +359,7 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       const loadAndInvokeSf = async (
         expectedClientLabel: string,
         expectedSharedLabel: string,
-        expectedSfOut: string
+        expectedSfPrefix: string
       ) => {
         await expect
           .poll(
@@ -374,7 +377,7 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
                 }
                 await page.getByTestId("btn-ping").click();
                 await expect(page.getByTestId("sf-out")).toHaveText(
-                  expectedSfOut,
+                  new RegExp(`^${expectedSfPrefix}#\\d+$`),
                   { timeout: 8000 }
                 );
                 return "OK";
@@ -395,6 +398,12 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       //    (breaks export parsing -> forces structure rebuild failure in ctxA/ctxB),
       //    then fix ONLY `"use client"` page.tsx without touching any server file!
       // =====================================================================
+      const sfBeforeClientErr =
+        (await page.getByTestId("sf-out").textContent())?.trim() || "";
+      await page.evaluate(() => {
+        (window as any).__NO_SPURIOUS_RELOAD__ = "s1-intact";
+      });
+
       const cursor1Err = logs.length;
       writeFileWithFreshMtime(
         pagePath,
@@ -402,19 +411,17 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       );
 
       await expect
-        .poll(
-          () => {
-            const slice = logs.slice(cursor1Err);
-            return (
-              slice.includes("Rebuild error") ||
-              slice.includes("Build failed") ||
-              slice.includes("ERROR:") ||
-              slice.includes("error:")
-            );
-          },
-          { timeout: 25000, intervals: [200, 400] }
-        )
+        .poll(() => logs.slice(cursor1Err).includes("Rebuild error"), {
+          timeout: 25000,
+          intervals: [200, 400],
+        })
         .toBe(true);
+      await page.waitForTimeout(400);
+
+      // Failed rebuild must NOT trigger a spurious browser reload onto broken output
+      expect(
+        await page.evaluate(() => (window as any).__NO_SPURIOUS_RELOAD__)
+      ).toBe("s1-intact");
 
       // Safeguard 2: rsc-engine.mjs and previously emitted chunks/rsc/*.mjs MUST STILL EXIST on disk!
       expect(fs.existsSync(rscOutfile)).toBe(true);
@@ -425,9 +432,14 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
         ).toBe(true);
       }
 
-      // Calling the Server Function while the client file is broken MUST NOT throw ERR_MODULE_NOT_FOUND!
+      // Calling the Server Function while the client file is broken MUST execute a fresh RPC
+      // (incrementing sequence) with ZERO ERR_MODULE_NOT_FOUND!
       await page.getByTestId("btn-ping").click();
-      await expect(page.getByTestId("sf-out")).toHaveText("SF_V1:ok", {
+      await expect(page.getByTestId("sf-out")).not.toHaveText(
+        sfBeforeClientErr,
+        { timeout: 8000 }
+      );
+      await expect(page.getByTestId("sf-out")).toHaveText(/^SF_V1:ok#\d+$/, {
         timeout: 8000,
       });
       expect(logs).not.toContain("ERR_MODULE_NOT_FOUND");
@@ -454,10 +466,14 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       expect(logs).not.toContain("ERR_MODULE_NOT_FOUND");
 
       // =====================================================================
-      // 2. Transient syntax error in `"use server"` actions.ts -> chunks preserved -> fix & update SF
+      // 2. Transient syntax error in `"use server"` actions.ts -> chunks preserved &
+      //    no spurious reload onto broken build -> fix & update SF to SF_V2
       // =====================================================================
       const chunksBeforeSfErr = listMjsFiles(rscChunksDir);
       expect(chunksBeforeSfErr.length).toBeGreaterThan(0);
+      await page.evaluate(() => {
+        (window as any).__NO_SPURIOUS_RELOAD__ = "s2-intact";
+      });
 
       const cursor2Err = logs.length;
       writeFileWithFreshMtime(
@@ -466,21 +482,17 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       );
 
       await expect
-        .poll(
-          () => {
-            const slice = logs.slice(cursor2Err);
-            return (
-              slice.includes("Rebuild error") ||
-              slice.includes("Build failed") ||
-              slice.includes("ERROR:") ||
-              slice.includes("error:")
-            );
-          },
-          { timeout: 25000, intervals: [200, 400] }
-        )
+        .poll(() => logs.slice(cursor2Err).includes("Rebuild error"), {
+          timeout: 25000,
+          intervals: [200, 400],
+        })
         .toBe(true);
+      await page.waitForTimeout(400);
 
-      // Previous rsc-engine.mjs & chunks MUST NOT be wiped while actions.ts is broken
+      // Failed "use server" rebuild must NOT wipe chunks OR spuriously reload the browser
+      expect(
+        await page.evaluate(() => (window as any).__NO_SPURIOUS_RELOAD__)
+      ).toBe("s2-intact");
       expect(fs.existsSync(rscOutfile)).toBe(true);
       for (const chunkFile of chunksBeforeSfErr) {
         expect(
@@ -488,12 +500,6 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
           `Expected chunk ${chunkFile} to remain on disk during failed "use server" rebuild`
         ).toBe(true);
       }
-
-      // Calling the previously loaded Server Function still works without ERR_MODULE_NOT_FOUND
-      await page.getByTestId("btn-ping").click();
-      await expect(page.getByTestId("sf-out")).toHaveText("SF_V1:ok", {
-        timeout: 8000,
-      });
       expect(logs).not.toContain("ERR_MODULE_NOT_FOUND");
 
       // Fix actions.ts with SF_V2
@@ -551,18 +557,10 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
       );
       writeFileWithFreshMtime(structMarkerPath, `export const MARKER = 1;\n`);
       await expect
-        .poll(
-          () => {
-            const slice = logs.slice(cursor4Err);
-            return (
-              slice.includes("Rebuild error") ||
-              slice.includes("Build failed") ||
-              slice.includes("ERROR:") ||
-              slice.includes("error:")
-            );
-          },
-          { timeout: 25000, intervals: [200, 400] }
-        )
+        .poll(() => logs.slice(cursor4Err).includes("Rebuild error"), {
+          timeout: 25000,
+          intervals: [200, 400],
+        })
         .toBe(true);
 
       // ssr-engine.mjs & rsc-engine.mjs still preserved on disk

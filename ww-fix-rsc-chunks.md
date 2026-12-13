@@ -153,6 +153,8 @@ const shouldRebuildSsr =
   hasClientChanges || ssrNeedsRecovery || !fs.existsSync(ssrOutfile);
 ```
 
+- In `doRebuildBatch()`'s `catch (err)` block, cleared `pendingBroadcastReload = false`, `pendingBroadcastStyleUpdate = false`, and `pendingBroadcastRscPaths.clear()` so a failed rebuild (e.g., when `needsClientBundlerRestart` already set `pendingBroadcastReload = true` before `rebuildRscEngine()` / `rebuildSsrEngine()` threw) never flushes a spurious `{ type: "reload" }` to the browser onto broken output.
+
 ### 4. Exact SSR Sync for Shared Non-`"use client"` Dependencies (`ctxB` `metafile: true`)
 - **Additional issue caught during regression testing:** Editing a shared non-`"use client"` module (e.g., `src/lib/shared.ts` holding constants, helpers, or shared components) that is imported by a `"use client"` component updated the browser bundle (`isClientRelevant === true`) and `ctxA` (`hasServerChanges === true`), but previously left `hasClientChanges === false` — causing `ctxB` (`ssr-engine.mjs`) to stay on the old version and emit a React 19 hydration mismatch (`server rendered text didn't match the client`) on `F5` reload until a `"use client"` file was touched.
 - **Fix applied in `dinou/node/dev.js`:**
