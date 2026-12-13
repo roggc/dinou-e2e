@@ -2277,12 +2277,16 @@ const queuedChanges = new Map();
 let pendingBroadcastReload = false;
 let pendingBroadcastStyleUpdate = false;
 const pendingBroadcastRscPaths = new Set();
+const deferredRscUpdatePaths = new Set();
 
 async function flushPendingBroadcasts() {
   if (queuedChanges.size > 0 || pendingSrcChanges.size > 0) {
     return;
   }
   if (devBuildErrors.size > 0) {
+    for (const p of pendingBroadcastRscPaths) {
+      deferredRscUpdatePaths.add(p);
+    }
     pendingBroadcastReload = false;
     pendingBroadcastStyleUpdate = false;
     pendingBroadcastRscPaths.clear();
@@ -2296,8 +2300,17 @@ async function flushPendingBroadcasts() {
   pendingBroadcastRscPaths.clear();
 
   if (shouldReload) {
+    deferredRscUpdatePaths.clear();
     await broadcastToClients({ type: "reload" });
     return;
+  }
+  if (deferredRscUpdatePaths.size > 0) {
+    for (const p of deferredRscUpdatePaths) {
+      if (!rscPaths.includes(p)) {
+        rscPaths.push(p);
+      }
+    }
+    deferredRscUpdatePaths.clear();
   }
   if (shouldStyleUpdate) {
     await broadcastToClients({ type: "style-update", url: "/styles.css" });
@@ -2309,6 +2322,7 @@ async function flushPendingBroadcasts() {
 
 async function doRebuildBatch(changesMap) {
   const t0 = Date.now();
+  const batchServerRscPaths = [];
   try {
     const fileCount = changesMap.size;
     const firstPath = changesMap.keys().next().value || "";
@@ -2513,6 +2527,20 @@ async function doRebuildBatch(changesMap) {
       }
     }
 
+    if (hasServerChanges) {
+      for (const [absFilePath] of changesMap) {
+        const lowerPath = absFilePath.toLowerCase();
+        const isPureNonModuleCss =
+          (lowerPath.endsWith(".css") ||
+            lowerPath.endsWith(".scss") ||
+            lowerPath.endsWith(".less")) &&
+          !lowerPath.endsWith(".module.css");
+        if (!isPureNonModuleCss) {
+          batchServerRscPaths.push(absFilePath);
+        }
+      }
+    }
+
     if (needsStructureRebuild) {
       try {
         const layoutsSync = syncGeneratedLayoutsModule(projectRoot, fs);
@@ -2654,6 +2682,9 @@ async function doRebuildBatch(changesMap) {
       await flushPendingBroadcasts();
     }
   } catch (err) {
+    for (const p of batchServerRscPaths) {
+      deferredRscUpdatePaths.add(p);
+    }
     pendingBroadcastReload = false;
     pendingBroadcastStyleUpdate = false;
     pendingBroadcastRscPaths.clear();

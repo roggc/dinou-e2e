@@ -364,7 +364,11 @@ function formatEsbuildItem(item, err, base, projectRoot) {
     item?.detail &&
     (item.detail.name === "CssSyntaxError" || (item.detail.reason && item.detail.file))
   ) {
-    return { ...base, ...parsePostCssError(item.detail, projectRoot) };
+    return {
+      ...base,
+      source: SOURCE_LABELS.css,
+      ...parsePostCssError(item.detail, projectRoot),
+    };
   }
 
   let message = stripAnsi(item?.text || err?.message || "Build failed").trim();

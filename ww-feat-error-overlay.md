@@ -136,6 +136,18 @@ Two new HMR message types are added alongside `reload`, `style-update`, `rsc-upd
    - Wraps `parseExports()`, `transformServerFunctions()`, and `buildSsrServerReferenceModule()` inside `clientReferencesPlugin`, `serverReferencesPlugin`, and `serverReferencesPluginSsr` with `toEsbuildPluginError(err, args.path, loadedCode)` (caught outside `getCachedFileTransform` so errors are never cached). Returning structured esbuild `{ errors: [{ text, location: { file: args.path, line, column, lineText } }] }` instead of throwing prevents esbuild from blaming the internal caller `.dinou/node-dev/route-modules.mjs` and ensures Client/SSR/RSC errors on the same `"use client"` or `"use server"` file deduplicate cleanly.
    - Adds cold-start HTML fallback in the HTTP request handler when `(!rscModule || !fs.existsSync(rscOutfile) || (!ssrModule && !fs.existsSync(ssrOutfile))) && globalThis.__DINOU_DEV_BUILD_ERROR__ && !pathname.startsWith("/____rsc_")`.
 
+10. **`dinou/core/slot.js` & `dinou/core/get-error-jsx.js`** (E2E Verification Fixes)
+    - Added `"data-dinou-dev-error-screen": isDev ? "true" : undefined` to `DefaultDevError` (`slot.js`) and the server-rendered default dev error container (`get-error-jsx.js`), matching the root `ErrorBoundary` in `client.jsx`/`client-webpack.jsx` so route-level render crashes without a custom `error.tsx` properly suppress the redundant Amber pill.
+
+11. **`dinou/core/dev-error-overlay.js`, `dinou/node/dev.js`, & `dinou/core/format-dev-build-error.js`** (E2E Verification Fixes)
+    - **React 19 DEV `invokeGuardedCallbackDev` deduplication & async `SlotErrorRenderer` suppression (`dev-error-overlay.js`):**
+      - Tracks errors claimed by React 19 `onCaughtError` / `onUncaughtError` / `onRecoverableError` in `dinouReactReportedErrors` (`WeakSet`), defers raw `window` `"error"` / `"unhandledrejection"` enqueues by one tick (`setTimeout(..., 0)`), and prunes any earlier superseded `_fromWindowEvent` entry for the same `Error` instance — preventing duplicate raw `"Runtime Error"` slides alongside `"Caught by ErrorBoundary"` on routes with a custom `error.tsx`.
+      - Starts a lightweight, auto-disconnecting `MutationObserver` (`watchForBuiltInErrorScreen()`, 3s cap) whenever a `caught`/`uncaught` issue is enqueued, immediately pruning the redundant Amber pill once `SlotErrorRenderer`'s async `getErrorRSC()` fetch resolves and mounts `[data-dinou-dev-error-screen="true"]`.
+    - **Deferred `rsc-update` delivery across multi-error recovery (`node/dev.js`):**
+      - Added `deferredRscUpdatePaths` so Server Component paths edited/fixed while another source (e.g., a broken `"use client"` file or CSS file) keeps `devBuildErrors.size > 0` are preserved across `catch` / suppressed `flushPendingBroadcasts()` calls and flushed automatically once the last remaining build error clears (avoiding stale Server Component UI until `F5`), while cleared when a full `reload` is broadcast.
+    - **Esbuild-wrapped PostCSS badge label (`format-dev-build-error.js`):**
+      - `formatEsbuildItem()` sets display `source: SOURCE_LABELS.css` (`"CSS / Tailwind"`) when unwrapping a PostCSS `item.detail` `CssSyntaxError` reported under `"client"`, while keeping `sourceKey: "client"` so `clearDevBuildError("client")` clears it cleanly.
+
 > **Note for main `dinou` repo:** Check whether Bun/Deno dev servers (if separate from `dinou/node/dev.js`) should receive the same `devBuildErrors` wiring and `format-dev-build-error.js` import. Also ensure `dinou/core/dev-error-overlay.js` and `dinou/core/format-dev-build-error.js` are included in the published npm package / eject file list if an explicit manifest is used.
 
 ---

@@ -432,6 +432,12 @@ test.describe("🔥 Dev Non-Destructive RSC/SSR Chunks & Recovery Suite (ww-fix-
         ).toBe(true);
       }
 
+      // If the v10.2.0 Dev Build Error Overlay modal opened on top of the page, minimize it via Escape
+      // so clicking #btn-ping below exercises the underlying page cleanly without modal interception.
+      if (await page.locator("#dinou-dev-build-error-overlay").count()) {
+        await page.keyboard.press("Escape");
+      }
+
       // Calling the Server Function while the client file is broken MUST execute a fresh RPC
       // (incrementing sequence) with ZERO ERR_MODULE_NOT_FOUND!
       await page.getByTestId("btn-ping").click();

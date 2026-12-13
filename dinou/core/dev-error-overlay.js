@@ -234,8 +234,64 @@ let dinouRuntimeActiveIndex = 0;
 let dinouRuntimeViewMode = "hidden"; // "modal" | "pill" | "hidden"
 
 let dinouHydrationWaitTimer = null;
+let dinouBuiltInErrorObserver = null;
+let dinouBuiltInErrorObserverTimer = null;
 const dinouLoggedBuildErrorKeys = new Set();
 const dinouSeenErrorObjects = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+const dinouReactReportedErrors = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+
+function stopBuiltInErrorScreenObserver() {
+  if (dinouBuiltInErrorObserver) {
+    try {
+      dinouBuiltInErrorObserver.disconnect();
+    } catch (e) {}
+    dinouBuiltInErrorObserver = null;
+  }
+  if (dinouBuiltInErrorObserverTimer !== null) {
+    clearTimeout(dinouBuiltInErrorObserverTimer);
+    dinouBuiltInErrorObserverTimer = null;
+  }
+}
+
+function pruneCaughtIssuesIfBuiltInScreenVisible() {
+  if (!isBuiltInDinouErrorScreenVisible()) return false;
+  stopBuiltInErrorScreenObserver();
+  const prevLen = dinouRuntimeIssues.length;
+  if (prevLen === 0) return true;
+  dinouRuntimeIssues = dinouRuntimeIssues.filter(
+    (it) => it.kind !== "caught" && it.kind !== "uncaught",
+  );
+  if (dinouRuntimeIssues.length !== prevLen) {
+    if (dinouRuntimeIssues.length === 0) {
+      dinouRuntimeActiveIndex = 0;
+      dinouRuntimeViewMode = "hidden";
+    } else if (dinouRuntimeActiveIndex >= dinouRuntimeIssues.length) {
+      dinouRuntimeActiveIndex = 0;
+    }
+    renderActiveOverlayNow();
+  }
+  return true;
+}
+
+function watchForBuiltInErrorScreen() {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  if (pruneCaughtIssuesIfBuiltInScreenVisible()) return;
+  stopBuiltInErrorScreenObserver();
+  const target = document.documentElement || document.body;
+  if (!target) return;
+  dinouBuiltInErrorObserver = new MutationObserver(() => {
+    pruneCaughtIssuesIfBuiltInScreenVisible();
+  });
+  dinouBuiltInErrorObserver.observe(target, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-dinou-dev-error-screen"],
+  });
+  dinouBuiltInErrorObserverTimer = setTimeout(() => {
+    stopBuiltInErrorScreenObserver();
+  }, 3000);
+}
 
 function cancelDinouHydrationWait() {
   if (dinouHydrationWaitTimer !== null) {
@@ -962,6 +1018,7 @@ function renderModal(channel, index) {
 }
 
 export function clearDinouRuntimeIssues() {
+  stopBuiltInErrorScreenObserver();
   dinouRuntimeIssues = [];
   dinouRuntimeActiveIndex = 0;
   dinouRuntimeViewMode = "hidden";
@@ -971,6 +1028,7 @@ export function clearDinouRuntimeIssues() {
 export function clearDinouBuildErrorOverlay() {
   if (typeof document === "undefined") return;
   cancelDinouHydrationWait();
+  stopBuiltInErrorScreenObserver();
   dinouBuildErrors = [];
   dinouBuildActiveIndex = 0;
   dinouBuildViewMode = "hidden";
@@ -1034,8 +1092,35 @@ export function reportDinouRuntimeError(errOrMessage, meta = {}) {
     if (errOrMessage.isDinouNavError || errOrMessage.name === "AbortError") {
       return;
     }
+    if (!meta._fromWindowEvent) {
+      if (dinouReactReportedErrors) {
+        dinouReactReportedErrors.add(errOrMessage);
+      }
+      // React DEV's invokeGuardedCallbackDev dispatches a synthetic DOM event that
+      // triggers window "error" before ErrorBoundary catches the render throw and
+      // calls onCaughtError/onUncaughtError. Prune any superseded raw window entry.
+      const prevLen = dinouRuntimeIssues.length;
+      if (prevLen > 0) {
+        dinouRuntimeIssues = dinouRuntimeIssues.filter(
+          (it) => !(it._fromWindowEvent && it._errObj === errOrMessage),
+        );
+        if (dinouRuntimeIssues.length !== prevLen) {
+          if (dinouRuntimeIssues.length === 0) {
+            dinouRuntimeActiveIndex = 0;
+            dinouRuntimeViewMode = "hidden";
+          } else if (dinouRuntimeActiveIndex >= dinouRuntimeIssues.length) {
+            dinouRuntimeActiveIndex = 0;
+          }
+          renderActiveOverlayNow();
+        }
+      }
+    }
     if (dinouSeenErrorObjects) {
-      if (meta._fromWindowEvent && dinouSeenErrorObjects.has(errOrMessage)) {
+      if (
+        meta._fromWindowEvent &&
+        (dinouSeenErrorObjects.has(errOrMessage) ||
+          dinouReactReportedErrors?.has(errOrMessage))
+      ) {
         return;
       }
       dinouSeenErrorObjects.add(errOrMessage);
@@ -1083,10 +1168,19 @@ export function reportDinouRuntimeError(errOrMessage, meta = {}) {
     hydration: meta.hydration || null,
     count: 1,
     timestamp: Date.now(),
+    _errObj: isErrObj ? errOrMessage : null,
+    _fromWindowEvent: Boolean(meta._fromWindowEvent),
   };
 
   const enqueueIssue = () => {
     if (isDinouOverlayDisabled()) return;
+    if (
+      meta._fromWindowEvent &&
+      isErrObj &&
+      dinouReactReportedErrors?.has(errOrMessage)
+    ) {
+      return;
+    }
     // Skip redundant pill when Dinou's built-in red dev error screen is already rendered
     if (
       (kind === "caught" || kind === "uncaught") &&
@@ -1121,11 +1215,18 @@ export function reportDinouRuntimeError(errOrMessage, meta = {}) {
       return;
     }
     scheduleHydrationSafeRender();
+    // SlotErrorRenderer fetches getErrorRSC() asynchronously, so Dinou's built-in
+    // red dev screen (`data-dinou-dev-error-screen="true"`) may mount a few ms after
+    // onCaughtError fires; observe briefly to suppress the redundant pill on mount.
+    if (kind === "caught" || kind === "uncaught") {
+      watchForBuiltInErrorScreen();
+    }
   };
 
-  // For onCaughtError, wait one tick so React commits either the user's custom error.tsx
-  // or Dinou's built-in red dev error screen before we decide whether to show the pill.
-  if (kind === "caught") {
+  // Defer onCaughtError & window events by one tick so React finishes committing
+  // either the user's custom error.tsx or Dinou's built-in red dev error screen
+  // and claims the Error object via onCaughtError/onUncaughtError before we render.
+  if (kind === "caught" || meta._fromWindowEvent) {
     setTimeout(enqueueIssue, 0);
   } else {
     enqueueIssue();
