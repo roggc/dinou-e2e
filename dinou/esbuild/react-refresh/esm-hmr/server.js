@@ -118,6 +118,15 @@ class EsmHmrEngine {
   connectClient(client) {
     this.clients.add(client);
     if (typeof globalThis !== "undefined" && client.readyState === WebSocket.OPEN) {
+      if (
+        process.env.DINOU_DEV_OVERLAY === "false" ||
+        process.env.DINOU_DEV_OVERLAY === "0"
+      ) {
+        try {
+          client.send(JSON.stringify({ type: "overlay-disabled" }));
+        } catch (e) {}
+        return;
+      }
       const activeErrors =
         Array.isArray(globalThis.__DINOU_DEV_BUILD_ERRORS__) &&
         globalThis.__DINOU_DEV_BUILD_ERRORS__.length > 0

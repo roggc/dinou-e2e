@@ -3637,6 +3637,14 @@ async function startClientBundler(tool) {
             const wsImpl = devServer?.webSocketServer?.implementation;
             if (wsImpl && typeof wsImpl.on === "function") {
               wsImpl.on("connection", (wsClient) => {
+                if (isDevOverlayDisabled()) {
+                  try {
+                    devServer.sendMessage([wsClient], "dinou-hmr", {
+                      type: "overlay-disabled",
+                    });
+                  } catch (e) {}
+                  return;
+                }
                 const activeErrors =
                   Array.isArray(globalThis.__DINOU_DEV_BUILD_ERRORS__) &&
                   globalThis.__DINOU_DEV_BUILD_ERRORS__.length > 0
