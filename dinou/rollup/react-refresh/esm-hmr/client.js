@@ -154,7 +154,26 @@ socket.addEventListener("message", ({ data: _data }) => {
 
   const data = JSON.parse(_data);
 
+  if (data.type === "build-error") {
+    if (typeof window !== "undefined" && window.__DINOU_DEV_OVERLAY__?.show) {
+      window.__DINOU_DEV_OVERLAY__.show(
+        Array.isArray(data.errors) && data.errors.length > 0 ? data.errors : data.error,
+      );
+    }
+    return;
+  }
+
+  if (data.type === "build-ok") {
+    if (typeof window !== "undefined" && window.__DINOU_DEV_OVERLAY__?.clear) {
+      window.__DINOU_DEV_OVERLAY__.clear();
+    }
+    return;
+  }
+
   if (data.type === "reload") {
+    if (typeof window !== "undefined" && window.__DINOU_DEV_OVERLAY__?.clear) {
+      window.__DINOU_DEV_OVERLAY__.clear();
+    }
     reload();
     return;
   }

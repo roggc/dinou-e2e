@@ -29,6 +29,10 @@ import {
   pruneOrphanedSsrStreams,
 } from "./slot.js";
 import { DINOU_LAYOUTS } from "dinou/generated-layouts";
+import {
+  showDinouBuildErrorOverlay,
+  clearDinouBuildErrorOverlay,
+} from "./dev-error-overlay.js";
 
 // ====================================================================
 // 1. GLOBAL STATE (Outside the component)
@@ -2304,7 +2308,18 @@ if (
         }
         if (parsed.type === "dinou-hmr" && parsed.data) {
           const msg = parsed.data;
+          if (msg.type === "build-error") {
+            showDinouBuildErrorOverlay(
+              Array.isArray(msg.errors) && msg.errors.length > 0 ? msg.errors : msg.error,
+            );
+            return;
+          }
+          if (msg.type === "build-ok") {
+            clearDinouBuildErrorOverlay();
+            return;
+          }
           if (msg.type === "reload") {
+            clearDinouBuildErrorOverlay();
             window.location.reload();
             return;
           }
