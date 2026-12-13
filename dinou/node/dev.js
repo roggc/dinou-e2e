@@ -177,6 +177,9 @@ if (process.env.DINOU_STANDALONE_SERVER !== "true") {
       fs.rmSync(path.join(devDir, stale), { force: true });
     } catch (e) {}
   }
+  try {
+    fs.rmSync(path.join(devDir, "chunks"), { recursive: true, force: true });
+  } catch (e) {}
 }
 
 // Locate Dinou core directory
@@ -1699,6 +1702,7 @@ async function createRscContext() {
   return esbuild.context({
     entryPoints: { "rsc-engine": path.join(devDir, "rsc-entry.mjs") },
     outdir: devDir,
+    write: false,
     splitting: true,
     outExtension: { ".js": ".mjs" },
     chunkNames: "chunks/rsc/[name]-[hash]",
@@ -1740,6 +1744,7 @@ async function createSsrContext() {
   return esbuild.context({
     entryPoints: { "ssr-engine": path.join(devDir, "ssr-entry.mjs") },
     outdir: devDir,
+    write: false,
     splitting: true,
     outExtension: { ".js": ".mjs" },
     chunkNames: "chunks/ssr/[name]-[hash]",
@@ -1790,6 +1795,57 @@ let activeRebuildPromise = null;
 let activeSsrSyncPromise = null;
 let initialEngineBuildPromise = null;
 let ssrSyncTimeout = null;
+let rscNeedsRecovery = false;
+let ssrNeedsRecovery = false;
+
+const devChunksDirPrefix = path.join(devDir, "chunks") + path.sep;
+
+function writeEsbuildOutputs(result) {
+  if (!result || !Array.isArray(result.outputFiles)) return;
+  const createdDirs = new Set();
+  for (const outFile of result.outputFiles) {
+    const outPath = outFile.path;
+    const isHashedChunk = outPath.startsWith(devChunksDirPrefix);
+    if (isHashedChunk) {
+      try {
+        const st = fs.statSync(outPath);
+        if (st.size === outFile.contents.byteLength) {
+          continue;
+        }
+      } catch (e) {}
+    }
+    const dir = path.dirname(outPath);
+    if (!createdDirs.has(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+      createdDirs.add(dir);
+    }
+    fs.writeFileSync(outPath, outFile.contents);
+  }
+}
+
+async function rebuildRscEngine() {
+  try {
+    const result = await ctxA.rebuild();
+    writeEsbuildOutputs(result);
+    rscNeedsRecovery = false;
+    return result;
+  } catch (err) {
+    rscNeedsRecovery = true;
+    throw err;
+  }
+}
+
+async function rebuildSsrEngine() {
+  try {
+    const result = await ctxB.rebuild();
+    writeEsbuildOutputs(result);
+    ssrNeedsRecovery = false;
+    return result;
+  } catch (err) {
+    ssrNeedsRecovery = true;
+    throw err;
+  }
+}
 
 function syncSsrEngine() {
   if (ssrSyncTimeout) {
@@ -1801,13 +1857,14 @@ function syncSsrEngine() {
   promise = (async () => {
     try {
       const tB = Date.now();
-      await ctxB.rebuild();
+      await rebuildSsrEngine();
       logTimeline(`ctxB (SSR Engine) rebuilt in ${Date.now() - tB}ms`);
       const mod = await dynamicImportWithRetry(pathToFileURL(ssrOutfile).href + v);
       ssrModule = mod;
       logTimeline(`SSR module imported into V8 runtime`);
       return mod;
     } catch (err) {
+      ssrNeedsRecovery = true;
       console.error("❌ [SSR Engine Rebuild Error]:", err);
       throw err;
     }
@@ -1852,7 +1909,7 @@ async function getSsrModule() {
 
 async function doInitialBuild() {
   const tBuild0 = Date.now();
-  await Promise.all([ctxA.rebuild(), ctxB.rebuild()]);
+  await Promise.all([rebuildRscEngine(), rebuildSsrEngine()]);
   devTimings.engineBuild = Date.now() - tBuild0;
   await yieldToEventLoop();
 
@@ -1870,7 +1927,7 @@ async function doInitialBuild() {
 }
 
 if (process.env.DINOU_BUILD_DEV_ONLY === "true") {
-  await Promise.all([ctxA.rebuild(), ctxB.rebuild()]);
+  await Promise.all([rebuildRscEngine(), rebuildSsrEngine()]);
   await ctxA.dispose();
   await ctxB.dispose();
   stopSpinner();
@@ -2249,6 +2306,16 @@ async function doRebuildBatch(changesMap) {
       await clientBundlerHandle.restart();
       pendingBroadcastReload = true;
       if (!needsStructureRebuild) {
+        if (rscNeedsRecovery || !fs.existsSync(rscOutfile)) {
+          await rebuildRscEngine();
+          engineVersion = Date.now();
+          rscModule = await dynamicImportWithRetry(
+            pathToFileURL(rscOutfile).href + "?v=" + engineVersion
+          );
+        }
+        if (ssrNeedsRecovery || !fs.existsSync(ssrOutfile)) {
+          await syncSsrEngine();
+        }
         await flushPendingBroadcasts();
         logSuccess(`Recreated bundle for ${baseName} in ${Date.now() - t0}ms`);
         return;
@@ -2264,7 +2331,7 @@ async function doRebuildBatch(changesMap) {
       }
       await updateManifestsState({ forceRescan: true });
       generateEntryFiles();
-      await Promise.all([ctxA.rebuild(), ctxB.rebuild()]);
+      await Promise.all([rebuildRscEngine(), rebuildSsrEngine()]);
       engineVersion = Date.now();
       const v = "?v=" + engineVersion;
       rscModule = await dynamicImportWithRetry(pathToFileURL(rscOutfile).href + v);
@@ -2289,17 +2356,22 @@ async function doRebuildBatch(changesMap) {
         await activeClientBuildPromise;
       }
 
+      const shouldRebuildRsc =
+        hasServerChanges || rscNeedsRecovery || !fs.existsSync(rscOutfile);
+      const shouldRebuildSsr =
+        hasClientChanges || ssrNeedsRecovery || !fs.existsSync(ssrOutfile);
+
       const rebuildTasks = [];
-      if (hasServerChanges) {
+      if (shouldRebuildRsc) {
         rebuildTasks.push((async () => {
-          await ctxA.rebuild();
+          await rebuildRscEngine();
           engineVersion = Date.now();
           const v = "?v=" + engineVersion;
           rscModule = await dynamicImportWithRetry(pathToFileURL(rscOutfile).href + v);
           logTimeline(`RSC engine rebuilt`);
         })());
       }
-      if (hasClientChanges) {
+      if (shouldRebuildSsr) {
         rebuildTasks.push(syncSsrEngine());
       }
 
@@ -2595,7 +2667,7 @@ async function triggerTsconfigReload(fullPath) {
 
       await ctxA.dispose();
       ctxA = await createRscContext();
-      await ctxA.rebuild();
+      await rebuildRscEngine();
       engineVersion++;
       rscModule = await dynamicImportWithRetry(
         pathToFileURL(rscOutfile).href + "?v=" + engineVersion
@@ -2710,7 +2782,7 @@ async function triggerDinouConfigReload(fullPath) {
 
       await ctxA.dispose();
       ctxA = await createRscContext();
-      await ctxA.rebuild();
+      await rebuildRscEngine();
       engineVersion++;
       rscModule = await dynamicImportWithRetry(
         pathToFileURL(rscOutfile).href + "?v=" + engineVersion
@@ -2823,7 +2895,7 @@ async function onManifestUpdated() {
         await yieldToEventLoop();
 
         const tEngine0 = Date.now();
-        await Promise.all([ctxA.rebuild(), ctxB.rebuild()]);
+        await Promise.all([rebuildRscEngine(), rebuildSsrEngine()]);
         if (devTimings.engineBuild == null) {
           devTimings.engineBuild = Date.now() - tEngine0;
         }
