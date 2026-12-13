@@ -398,6 +398,7 @@ console.log(
   const ctx = {
     queuedChanges: new Map(),
     pendingSrcChanges: new Map(),
+    devBuildErrors: new Map(),
     broadcastToClients: async (msg) => {
       sentMessages.push({ ...msg });
     },
@@ -445,6 +446,22 @@ console.log(
   ctx.queuedChanges.clear();
   await ctx.__controls.flush();
   assert.deepEqual(sentMessages, [{ type: "reload" }]);
+
+  // Case D: Active devBuildErrors defers rsc-update paths and flushes them once build errors clear
+  sentMessages.length = 0;
+  ctx.devBuildErrors.set("client", [{ message: "syntax error" }]);
+  ctx.__controls.addRsc("/app/src/deferred-page.tsx");
+  await ctx.__controls.flush();
+  assert.equal(
+    sentMessages.length,
+    0,
+    "Active devBuildErrors must suppress broadcasts while preserving deferred rsc-update paths"
+  );
+  ctx.devBuildErrors.clear();
+  await ctx.__controls.flush();
+  assert.deepEqual(sentMessages, [
+    { type: "rsc-update", path: "/app/src/deferred-page.tsx" },
+  ]);
 }
 
 console.log(

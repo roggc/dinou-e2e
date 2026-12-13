@@ -1639,12 +1639,12 @@ console.log(
     );
     assert.match(
       clientSrc,
-      /const onUncaughtError = \(error\) => \{\s*if \(isStaticExportUnloading\(\)\)/,
+      /const onUncaughtError = \(error(?:,\s*errorInfo)?\) => \{\s*if \(isStaticExportUnloading\(\)\)/,
       `${relClient} must guard onUncaughtError against isStaticExportUnloading()`
     );
     assert.match(
       clientSrc,
-      /const onCaughtError = \(error\) => \{\s*if \(isStaticExportUnloading\(\)\)/,
+      /const onCaughtError = \(error(?:,\s*errorInfo)?\) => \{\s*if \(isStaticExportUnloading\(\)\)/,
       `${relClient} must guard onCaughtError against isStaticExportUnloading()`
     );
     assert.match(
