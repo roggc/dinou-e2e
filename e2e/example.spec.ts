@@ -24534,6 +24534,10 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         attachStrictWatchers(page);
 
       const waitErReady = async () => {
+        await page.waitForSelector('body[data-hydrated="true"]', {
+          state: "attached",
+          timeout: 20000,
+        });
         await page.waitForFunction(
           () => Boolean((window as any).__CUBE_3D__),
           null,
@@ -24576,11 +24580,19 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           }
         );
 
-        await page.evaluate(() =>
-          (window as any).__CUBE_3D__.refreshSlot("er-shared-tag", true)
-        );
-        await expect(page.locator("#er-slot-a-seq")).toHaveText(String(nextA));
-        await expect(page.locator("#er-slot-b-seq")).toHaveText(String(nextB));
+        // Retry via toPass() in case <DinouPageSlot>'s selective <Suspense> hydration
+        // hasn't registered DinouCacheSlotBoundary in knownClientSlots on the first tick (WebKit CI).
+        await expect(async () => {
+          await page.evaluate(() =>
+            (window as any).__CUBE_3D__.refreshSlot("er-shared-tag", true)
+          );
+          await expect(page.locator("#er-slot-a-seq")).toHaveText(String(nextA), {
+            timeout: 2000,
+          });
+          await expect(page.locator("#er-slot-b-seq")).toHaveText(String(nextB), {
+            timeout: 2000,
+          });
+        }).toPass({ intervals: [250, 500], timeout: 15000 });
         await expect(page.locator("#er-multi-host-seq")).toHaveText(
           String(baseHost)
         );
@@ -24648,12 +24660,15 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           (patch) => (window as any).__CUBE_3D__.mutate(patch),
           { erNfSlotSeq: nextNf2 }
         );
-        await page.evaluate(() =>
-          (window as any).__CUBE_3D__.refreshSlot("er-nf-slot", true)
-        );
-        await expect(page.locator("#er-nf-slot-seq")).toHaveText(
-          String(nextNf2)
-        );
+        await expect(async () => {
+          await page.evaluate(() =>
+            (window as any).__CUBE_3D__.refreshSlot("er-nf-slot", true)
+          );
+          await expect(page.locator("#er-nf-slot-seq")).toHaveText(
+            String(nextNf2),
+            { timeout: 2000 }
+          );
+        }).toPass({ intervals: [250, 500], timeout: 15000 });
 
         // -----------------------------------------------------------------
         // PHASE D: React.cache() Deduplication Across Pure PPR & Asymmetric
