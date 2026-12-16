@@ -201,6 +201,14 @@ export interface RequestContextStore {
   [key: string]: any;
 }
 
+/**
+ * Request context passed into `plugin.onRequest(request, context)`.
+ * Guarantees `context.rewrite(target, options?)` is always defined during the middleware phase.
+ */
+export interface OnRequestContext extends RequestContextStore {
+  rewrite(target: string, options?: RewriteOptions): DinouRewriteResult;
+}
+
 // ====================================================================
 // DINOU CONFIGURATION & PLUGIN INTERFACES
 // ====================================================================
@@ -243,7 +251,7 @@ export interface DinouPlugin {
    */
   onRequest?(
     request: Request,
-    context: RequestContextStore
+    context: OnRequestContext
   ):
     | Promise<Response | DinouRewriteResult | void>
     | Response

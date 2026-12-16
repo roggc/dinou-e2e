@@ -63,6 +63,7 @@ export type {
   StaticPathsResult,
   DinouEnv,
   RequestContextStore,
+  OnRequestContext,
   RewriteOptions,
   DinouRewriteResult,
   EffectiveHostOptions,
