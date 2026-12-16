@@ -119,3 +119,9 @@ Split the `!lMeta` cold-ISG case from genuinely dynamic layouts (`entry.isDynami
 - **Soft-navigation cold ISG (`GET /____rsc_layout____/ops/taller-norte/cube/x`):**
   - Before Request 1: `ops/taller-norte/cube/x/layout.metadata.json` did not exist.
   - Immediately after Request 1: `layout.metadata.json` and `shell.layout.own.json` persisted to disk; Request 2 (+350 ms) returned identical frozen layout timestamp (`11:05:11.403 === 11:05:11.403`).
+
+### Automated Regression Coverage (`dinou-e2e`, Verified for `dinou@10.2.1`)
+
+- **`tests/unit/ppr-scoped-holes-and-cold-isg-layout.test.mjs`** (runs in `npm run test:unit` across **Esbuild, Rollup & Webpack**): verifies HTML SSR cold ISG (`layout.metadata.json`, `shell.layout.own.json`, `layout.rsc` persisted on Request 1 and frozen on Request 2 while the dynamic page re-executes), `/____rsc_layout____` cold ISG warmup + follow-up HTML reuse, 3-way concurrent stampede deduplication (`:isg` lock, single layout execution, no spurious `X-Dinou-Revalidated`), and negative guard (`allowISG = false` → `404` with zero persisted artifacts).
+- **`tests/e2e/ppr-scoped-holes-and-cold-isg-layout.spec.ts`** (runs in `npm run test:e2e:standalone`): verifies soft `<Link>` navigation into a cold ISG layout above a dynamic page + `F5` reload reusing the frozen layout with **0 hydration errors**.
+- **`src/t-ppr-scoped-cold-isg/ops/[shop]/cube-x/` + `e2e/ppr-scoped-cold-isg.spec.ts`** (runs across the full CI matrix: Node DEV, Node AOT, Cloudflare Workers, Deno & Bun; pure in-memory tokens with per-browser unique `[shop]` slugs): verified **3/3** in `dev:esbuild` and **9/9** across Chromium, Firefox & WebKit in `start:node:esbuild`.

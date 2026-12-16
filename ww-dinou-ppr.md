@@ -358,3 +358,10 @@ In `renderSingleLayoutLevel()` (`dinou/core/layout-composition.js`, lines 248–
 - Live `GET /ops/retrolab-bcn`: exact 6/6 1-to-1 match between `<div data-ppr-hole="...">` placeholders and `<template id="ppr-content-...">` chunks (`RootLayout` → `Carlos`, KPI #1 baked in shell, KPIs #2–#5 → `ppr-hole-p-1..4`, `@alerts` → `ppr-hole-l-ops_retrolab-bcn-1`).
 - Live soft-navigation `/____rsc_layout____/ops/retrolab-bcn` & `/____rsc_page____/ops/retrolab-bcn`: 100% spliced with zero remaining `data-ppr-hole` placeholders.
 - Live 3-level nested `/ops/retrolab-bcn/cube/xyz`: exact 5/5 1-to-1 alignment (`noDynamic()` baked into shell, `@alerts` routed to `<aside>`).
+
+### Automated Regression Coverage (`dinou-e2e`, Verified for `dinou@10.2.1`)
+
+- **`tests/unit/ppr-scoped-holes-and-cold-isg-layout.test.mjs`** (runs in `npm run test:unit` across **Esbuild, Rollup & Webpack**): verifies post-`{children}` layout `<Suspense>`, nested Tiendly `@alerts` (`cookies` + `<DinouCacheSlot>`) + 5 KPIs, `revalidateLayout("/")` adding and removing a conditional `<Suspense>` before `{children}` without re-rendering cached child pages (including `metadata.json` persistence), and `DinouSlotErrorBoundary` error isolation into `@slot/error.tsx`.
+- **`tests/e2e/ppr-scoped-holes-and-cold-isg-layout.spec.ts`** (runs in `npm run test:e2e:standalone`): verifies real-browser hydration, interactivity, `F5` reload, and post-`revalidateLayout()` alignment with **0 `#418`/`#425` hydration errors**.
+- **`src/t-ppr-scoped-cold-isg/` + `e2e/ppr-scoped-cold-isg.spec.ts`** (runs across the full CI matrix: Node DEV, Node AOT, Cloudflare Workers, Deno & Bun; pure in-memory state with `reset_layout`): verified **3/3** in `dev:esbuild` and **9/9** across Chromium, Firefox & WebKit in `start:node:esbuild`.
+- **Zero-regression full suite runs:** Chromium `dev:esbuild` (**289/289 passed**) and `build:node:esbuild` + `start:node:esbuild` (**371/371 executable passed**, 0 failed).
