@@ -74,8 +74,8 @@ test("PPR + useSearchParams: synchronous Server Component inside <Suspense> regi
   });
 
   assert.strictEqual(getIsStatic(), true, "Route shell should remain static when wrapped in <Suspense>");
-  assert.deepStrictEqual(holes, ["ppr-hole-1"], "Synchronous RSC with useSearchParams inside <Suspense> must register ppr-hole-1");
-  assert.strictEqual(rendered.props["data-ppr-hole"], "ppr-hole-1");
+  assert.deepStrictEqual(holes, ["ppr-hole-p-1"], "Synchronous RSC with useSearchParams inside <Suspense> must register ppr-hole-p-1");
+  assert.strictEqual(rendered.props["data-ppr-hole"], "ppr-hole-p-1");
 });
 
 test("PPR + useSearchParams: async Server Component with noDynamic() + useSearchParams() inside <Suspense> still registers dynamic PPR hole", async () => {
@@ -103,7 +103,7 @@ test("PPR + useSearchParams: async Server Component with noDynamic() + useSearch
   });
 
   assert.strictEqual(getIsStatic(), true);
-  assert.deepStrictEqual(holes, ["ppr-hole-1"], "useSearchParams() must override noDynamic() and register ppr-hole-1");
+  assert.deepStrictEqual(holes, ["ppr-hole-p-1"], "useSearchParams() must override noDynamic() and register ppr-hole-p-1");
 });
 
 test("PPR + useSearchParams: synchronous Server Component outside <Suspense> triggers Full-Route Dynamic Bailout", async () => {

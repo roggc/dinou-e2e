@@ -346,6 +346,10 @@ In `renderSingleLayoutLevel()` (`dinou/core/layout-composition.js`, lines 248–
 4. **`dinou/core/layout-composition.js`**, **`dinou/core/get-jsx.js`**, **`dinou/core/build-static-pages.js`**
    - Replaced eager `suspenseDepth === 0` `@slot` pre-probes on PPR layouts with `DinouSlotErrorBoundary`.
    - Passed `layoutScope` to `markLayoutRootElement()` in `build-static-pages.js` and initialized `pprHoleCount: 0` in segment stores.
+5. **`dinou/core/handler.js`**, **`dinou/core/ppr-runtime.js`**, **`dinou/core/cache-revalidate.js`** *(follow-up fix caught by Scenario #3 regression test)*
+   - Updated lazy HTML re-composition (`handler.js`) to recompute `updatedMeta.holes` from `recomposedHtml` whenever `isPprRoute` so layout-only revalidations (`revalidateLayout()`) that add or remove `<Suspense>` boundaries persist the exact updated hole set into `metadata.json`.
+   - Updated `handlePprResume()` (`ppr-runtime.js`) to derive active `holes` directly from `shellPrelude`'s `data-ppr-hole` markers whenever `shellPrelude` is a string (falling back to `metadata?.holes`), preventing dropped or phantom holes if `metadata.json` lags behind a recomposed shell.
+   - Updated `revalidatePage(..., { onlyRefreshSlots: true })` (`cache-revalidate.js`) to merge fresh scoped `leafHoles` (`ppr-hole-l-*`) with preserved page holes instead of keeping stale layout holes in `currentMeta.holes`.
 
 ### Live Verification Results (After Re-Enabling `ppr = true` on `src/ops/[shop]/layout_functions.ts`)
 

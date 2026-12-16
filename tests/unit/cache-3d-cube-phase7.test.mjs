@@ -1680,8 +1680,8 @@ assert.ok(
   resPure.text.includes('rel="alternate"') && resPure.text.includes('href="https://example.test/pure-hole/155"'),
   \`[\${BUNDLER}] Pure PPR dynamic hole hoisted <link rel="alternate"> MUST NOT be dropped by extractPprHoleHtml!\`
 );
-// Ensure the body replacement template (ppr-content-ppr-hole-1) does NOT dump hoisted <meta>/<link> into <body>!
-const bodyTplMatch = resPure.text.match(/<template id="ppr-content-ppr-hole-\\d+">([\\s\\S]*?)<\\/template>/i);
+// Ensure the body replacement template (ppr-content-ppr-hole-*) does NOT dump hoisted <meta>/<link> into <body>!
+const bodyTplMatch = resPure.text.match(/<template id="ppr-content-ppr-hole-[a-zA-Z0-9_-]+">([\\s\\S]*?)<\\/template>/i);
 assert.ok(bodyTplMatch, \`[\${BUNDLER}] Expected ppr-content template in Pure PPR stream\`);
 assert.ok(
   !bodyTplMatch[1].includes('name="x-cube-pure-hole"') && !bodyTplMatch[1].includes('rel="alternate"'),

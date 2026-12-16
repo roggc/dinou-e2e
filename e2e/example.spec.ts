@@ -6182,13 +6182,13 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       context,
     }) => {
       const expectedHoles = [
-        "ppr-hole-2",
-        "ppr-hole-3",
-        "ppr-hole-4",
-        "ppr-hole-6",
-        "ppr-hole-7",
-        "ppr-hole-8",
-        "ppr-hole-9",
+        "ppr-hole-p-2",
+        "ppr-hole-p-3",
+        "ppr-hole-p-4",
+        "ppr-hole-p-6",
+        "ppr-hole-p-7",
+        "ppr-hole-p-8",
+        "ppr-hole-p-9",
       ];
 
       if (isProd) {
@@ -6210,7 +6210,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           expect(shellDisk).toContain('data-testid="static-suspense-resolved"');
           expect(shellDisk).toContain('data-testid="outer-static-wrapper"');
 
-          const diskHoleMarkers = [...shellDisk.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map(
+          const diskHoleMarkers = [...shellDisk.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map(
             (m) => m[1]
           );
           expect(diskHoleMarkers).toEqual(expectedHoles);
@@ -6261,11 +6261,11 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           expect(streamA).not.toContain('data-testid="outer-static-id"');
 
           // Every data-ppr-hole in shell must match a streamed <template id="ppr-content-...">
-          const shellHoles = [...shellA.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map(
+          const shellHoles = [...shellA.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map(
             (m) => m[1]
           );
           const streamHoles = [
-            ...streamA.matchAll(/<template id="ppr-content-(ppr-hole-\d+)">/g),
+            ...streamA.matchAll(/<template id="ppr-content-(ppr-hole-[a-zA-Z0-9_-]+)">/g),
           ].map((m) => m[1]);
           expect([...shellHoles].sort()).toEqual([...streamHoles].sort());
 
@@ -6365,10 +6365,10 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         );
         if (fs.existsSync(inhShellPath)) {
           const inhShell = fs.readFileSync(inhShellPath, "utf8");
-          const inhHoles = [...inhShell.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map(
+          const inhHoles = [...inhShell.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map(
             (m) => m[1]
           );
-          expect(inhHoles).toEqual(["ppr-hole-1", "ppr-hole-2"]);
+          expect(inhHoles).toEqual(["ppr-hole-l-t-ppr-rigorous_inherited-1", "ppr-hole-p-1"]);
         }
         expect(fs.existsSync(optOutShellPath)).toBe(false);
 
@@ -6380,11 +6380,11 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         const inhHtml = await rawInh.text();
         const { shellPart, streamPart } = splitShellAndStream(inhHtml);
         if (streamPart) {
-          const shHoles = [...shellPart.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map(
+          const shHoles = [...shellPart.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map(
             (m) => m[1]
           );
           const stHoles = [
-            ...streamPart.matchAll(/<template id="ppr-content-(ppr-hole-\d+)">/g),
+            ...streamPart.matchAll(/<template id="ppr-content-(ppr-hole-[a-zA-Z0-9_-]+)">/g),
           ].map((m) => m[1]);
           expect([...shHoles].sort()).toEqual([...stHoles].sort());
         }
@@ -6811,7 +6811,13 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       const stream2 = isProd ? rawStream2 : html2;
 
       // 1a. All 5 dynamic PPR holes exist in the static shell with fallbacks and stream later as <template> chunks
-      const expectedHoles = ["ppr-hole-1", "ppr-hole-4", "ppr-hole-5", "ppr-hole-6", "ppr-hole-7"];
+      const expectedHoles = [
+        "ppr-hole-l-t-rigorous-sinergy-1",
+        "ppr-hole-p-3",
+        "ppr-hole-p-4",
+        "ppr-hole-p-5",
+        "ppr-hole-p-6",
+      ];
       if (isProd) for (const holeId of expectedHoles) {
         expect(shell1).toContain(`data-ppr-hole="${holeId}"`);
         expect(stream1).toContain(`<template id="ppr-content-${holeId}">`);
@@ -7529,16 +7535,16 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       request,
     }) => {
       const expectedDynamicHoles = [
-        "ppr-hole-2",
-        "ppr-hole-3",
-        "ppr-hole-4",
-        "ppr-hole-7",
-        "ppr-hole-8",
-        "ppr-hole-9",
-        "ppr-hole-12",
-        "ppr-hole-13",
-        "ppr-hole-14",
-        "ppr-hole-16",
+        "ppr-hole-l-t-new-ppr-2",
+        "ppr-hole-p-1",
+        "ppr-hole-p-2",
+        "ppr-hole-p-5",
+        "ppr-hole-p-6",
+        "ppr-hole-p-7",
+        "ppr-hole-p-10",
+        "ppr-hole-p-11",
+        "ppr-hole-p-12",
+        "ppr-hole-p-14",
       ];
 
       if (isProd) {
@@ -7555,17 +7561,17 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           if (fs.existsSync(layoutMetaPath)) {
             const layoutMeta = JSON.parse(fs.readFileSync(layoutMetaPath, "utf8"));
             expect(layoutMeta.ppr).toBe(true);
-            expect(layoutMeta.holes).toEqual(["ppr-hole-2"]);
+            expect(layoutMeta.holes).toEqual(["ppr-hole-l-t-new-ppr-2"]);
           }
 
           const shellDisk = fs.readFileSync(shellPath, "utf8");
-          const diskHoleMarkers = [...shellDisk.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map(
+          const diskHoleMarkers = [...shellDisk.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map(
             (m) => m[1]
           );
           expect(diskHoleMarkers).toEqual(expectedDynamicHoles);
 
-          // Case 12 Outer Static <Suspense> wrapping inner dynamic hole is marked with data-ppr-static-parent="ppr-hole-15"
-          expect(shellDisk).toContain('data-ppr-static-parent="ppr-hole-15"');
+          // Case 12 Outer Static <Suspense> wrapping inner dynamic hole is marked with data-ppr-static-parent="ppr-hole-p-13"
+          expect(shellDisk).toContain('data-ppr-static-parent="ppr-hole-p-13"');
         }
       }
 
@@ -7803,33 +7809,33 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           const optOutMeta = JSON.parse(fs.readFileSync(optOutMetaPath, "utf8"));
           expect(optOutMeta.ppr).toBe(true);
           expect(optOutMeta.pagePpr).toBe(false);
-          expect(optOutMeta.holes).toEqual(["ppr-hole-2"]);
+          expect(optOutMeta.holes).toEqual(["ppr-hole-l-t-new-ppr-2"]);
           expect(fs.existsSync(optOutShellPath)).toBe(true);
           expect(fs.existsSync(optOutIndexPath)).toBe(true);
           const optOutDiskHtml = fs.readFileSync(optOutShellPath, "utf8");
           // Page segment (ppr=false) resolved <Suspense> statically at build time without noDynamic()
           expect(optOutDiskHtml).toContain('data-testid="opt-out-async-resolved"');
           expect(optOutDiskHtml).not.toContain('data-testid="opt-out-async-fallback"');
-          // Parent Layout segment (ppr=true) keeps its dynamic PPR hole (ppr-hole-2)
+          // Parent Layout segment (ppr=true) keeps its dynamic PPR hole (ppr-hole-l-t-new-ppr-2)
           expect(optOutDiskHtml).toContain('data-testid="layout-dynamic-fallback"');
-          expect(optOutDiskHtml).toContain('data-ppr-hole="ppr-hole-2"');
+          expect(optOutDiskHtml).toContain('data-ppr-hole="ppr-hole-l-t-new-ppr-2"');
         }
 
         if (fs.existsSync(optInMetaPath)) {
           const optInMeta = JSON.parse(fs.readFileSync(optInMetaPath, "utf8"));
           expect(optInMeta.ppr).toBe(true);
           expect(optInMeta.pagePpr).toBe(true);
-          expect(optInMeta.holes).toEqual(["ppr-hole-2", "ppr-hole-4"]);
+          expect(optInMeta.holes).toEqual(["ppr-hole-l-t-new-ppr-2", "ppr-hole-p-2"]);
           expect(fs.existsSync(optInShellPath)).toBe(true);
           const optInDiskHtml = fs.readFileSync(optInShellPath, "utf8");
           // Inner Layout segment (ppr=false) resolved <Suspense> statically at build time without noDynamic()
           expect(optInDiskHtml).toContain('data-testid="opt-in-layout-suspense-resolved"');
           expect(optInDiskHtml).not.toContain('data-testid="opt-in-layout-suspense-fallback"');
-          // Page segment (ppr=true) resolved noDynamic() <Suspense> statically and kept dynamic hole (ppr-hole-4)
+          // Page segment (ppr=true) resolved noDynamic() <Suspense> statically and kept dynamic hole (ppr-hole-p-2)
           expect(optInDiskHtml).toContain('data-testid="opt-in-page-nodynamic-resolved"');
           expect(optInDiskHtml).not.toContain('data-testid="opt-in-page-nodynamic-fallback"');
           expect(optInDiskHtml).toContain('data-testid="opt-in-page-dynamic-fallback"');
-          expect(optInDiskHtml).toContain('data-ppr-hole="ppr-hole-4"');
+          expect(optInDiskHtml).toContain('data-ppr-hole="ppr-hole-p-2"');
         }
       }
 
@@ -7871,7 +7877,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       );
 
       if (isProd) {
-        expect(optHtml1).toContain('<template id="ppr-content-ppr-hole-2">');
+        expect(optHtml1).toContain('<template id="ppr-content-ppr-hole-l-t-new-ppr-2">');
         expect(optHtml1).not.toContain('data-testid="opt-out-async-fallback"');
         for (const tid of [
           "layout-static-shell",
@@ -7917,8 +7923,8 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       }
 
       if (isProd) {
-        expect(optInHtml1).toContain('<template id="ppr-content-ppr-hole-2">');
-        expect(optInHtml1).toContain('<template id="ppr-content-ppr-hole-4">');
+        expect(optInHtml1).toContain('<template id="ppr-content-ppr-hole-l-t-new-ppr-2">');
+        expect(optInHtml1).toContain('<template id="ppr-content-ppr-hole-p-2">');
         expect(optInHtml1).not.toContain('data-testid="opt-in-layout-suspense-fallback"');
         expect(optInHtml1).not.toContain('data-testid="opt-in-page-nodynamic-fallback"');
         for (const staticTid of [
@@ -8077,13 +8083,13 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           expect(rootMeta.ppr).toBe(true);
           // Unconfigured main page.tsx does NOT inherit ppr=true from layout_functions.ts
           expect(rootMeta.pagePpr).toBe(false);
-          // Only @sidebar's dynamic <Suspense> boundary (ppr-hole-2) is registered as a PPR hole
-          expect(rootMeta.holes).toEqual(["ppr-hole-2"]);
+          // Only @sidebar's dynamic <Suspense> boundary (ppr-hole-l-t-ppr-slot-2) is registered as a PPR hole
+          expect(rootMeta.holes).toEqual(["ppr-hole-l-t-ppr-slot-2"]);
 
           if (fs.existsSync(rootLayoutMetaPath)) {
             const rootLayoutMeta = JSON.parse(fs.readFileSync(rootLayoutMetaPath, "utf8"));
             expect(rootLayoutMeta.ppr).toBe(true);
-            expect(rootLayoutMeta.holes).toEqual(["ppr-hole-2"]);
+            expect(rootLayoutMeta.holes).toEqual(["ppr-hole-l-t-ppr-slot-2"]);
             expect(rootLayoutMeta.suspenseCount).toBe(2);
           }
 
@@ -8092,26 +8098,26 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           // @sidebar noDynamic() <Suspense> resolved into static shell
           expect(rootShellDisk).toContain('data-testid="sidebar-slot-nodynamic-resolved"');
           expect(rootShellDisk).not.toContain('data-testid="sidebar-slot-nodynamic-fallback"');
-          expect(rootShellDisk).not.toContain('data-ppr-hole="ppr-hole-1"');
-          // @sidebar dynamic <Suspense> (without noDynamic) postponed as ppr-hole-2
+          expect(rootShellDisk).not.toContain('data-ppr-hole="ppr-hole-l-t-ppr-slot-1"');
+          // @sidebar dynamic <Suspense> (without noDynamic) postponed as ppr-hole-l-t-ppr-slot-2
           expect(rootShellDisk).toContain('data-testid="sidebar-slot-dynamic-fallback"');
-          expect(rootShellDisk).toContain('data-ppr-hole="ppr-hole-2"');
+          expect(rootShellDisk).toContain('data-ppr-hole="ppr-hole-l-t-ppr-slot-2"');
           // Unconfigured sibling page.tsx (ppr=false) resolved <Suspense> statically without noDynamic()
           expect(rootShellDisk).toContain('data-testid="main-page-suspense-resolved"');
           expect(rootShellDisk).not.toContain('data-testid="main-page-suspense-fallback"');
-          expect(rootShellDisk).not.toContain('data-ppr-hole="ppr-hole-3"');
+          expect(rootShellDisk).not.toContain('data-ppr-hole="ppr-hole-p-1"');
         }
 
         if (fs.existsSync(subMetaPath)) {
           const subMeta = JSON.parse(fs.readFileSync(subMetaPath, "utf8"));
           expect(subMeta.ppr).toBe(true);
           expect(subMeta.pagePpr).toBe(false);
-          expect(subMeta.holes).toEqual(["ppr-hole-2"]);
+          expect(subMeta.holes).toEqual(["ppr-hole-l-t-ppr-slot-2"]);
 
           if (fs.existsSync(subLayoutMetaPath)) {
             const subLayoutMeta = JSON.parse(fs.readFileSync(subLayoutMetaPath, "utf8"));
             expect(subLayoutMeta.ppr).toBe(true);
-            expect(subLayoutMeta.holes).toEqual(["ppr-hole-2"]);
+            expect(subLayoutMeta.holes).toEqual(["ppr-hole-l-t-ppr-slot-2"]);
             expect(subLayoutMeta.suspenseCount).toBe(2);
           }
 
@@ -8120,9 +8126,9 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           // Nested sub/@panel/page.tsx under unconfigured sub/layout.tsx (ppr=false) resolved <Suspense> statically without noDynamic()
           expect(subShellDisk).toContain('data-testid="sub-panel-suspense-resolved"');
           expect(subShellDisk).not.toContain('data-testid="sub-panel-suspense-fallback"');
-          expect(subShellDisk).not.toContain('data-ppr-hole="ppr-hole-3"');
+          expect(subShellDisk).not.toContain('data-ppr-hole="ppr-hole-p-1"');
           // Outer @sidebar still keeps its dynamic PPR hole on /t-ppr-slot/sub
-          expect(subShellDisk).toContain('data-ppr-hole="ppr-hole-2"');
+          expect(subShellDisk).toContain('data-ppr-hole="ppr-hole-l-t-ppr-slot-2"');
         }
       }
 
@@ -8152,10 +8158,10 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
 
       if (isProd) {
         const { shellPart: sShell1, streamPart: sStream1 } = splitNewPprWire(slotHtml1);
-        expect(sShell1).toContain('data-ppr-hole="ppr-hole-2"');
-        expect(sStream1).toContain('<template id="ppr-content-ppr-hole-2">');
-        expect(slotHtml1).not.toContain("ppr-hole-1");
-        expect(slotHtml1).not.toContain("ppr-hole-3");
+        expect(sShell1).toContain('data-ppr-hole="ppr-hole-l-t-ppr-slot-2"');
+        expect(sStream1).toContain('<template id="ppr-content-ppr-hole-l-t-ppr-slot-2">');
+        expect(slotHtml1).not.toContain("ppr-hole-l-t-ppr-slot-1");
+        expect(slotHtml1).not.toContain("ppr-hole-p-1");
         for (const staticTid of [
           "slot-ppr-layout-shell",
           "sidebar-slot-shell",
@@ -8192,8 +8198,8 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       );
 
       if (isProd) {
-        expect(subHtml1).toContain('<template id="ppr-content-ppr-hole-2">');
-        expect(subHtml1).not.toContain("ppr-hole-3");
+        expect(subHtml1).toContain('<template id="ppr-content-ppr-hole-l-t-ppr-slot-2">');
+        expect(subHtml1).not.toContain("ppr-hole-p-1");
         for (const staticSubTid of [
           "slot-ppr-layout-shell",
           "sidebar-slot-shell",
@@ -8274,14 +8280,14 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
 
         const spMeta = JSON.parse(fs.readFileSync(spMetaPath, "utf8"));
         expect(spMeta.ppr).toBe(true);
-        expect(spMeta.holes).toEqual(["ppr-hole-2", "ppr-hole-3", "ppr-hole-4"]);
+        expect(spMeta.holes).toEqual(["ppr-hole-p-2", "ppr-hole-p-3", "ppr-hole-p-4"]);
 
         const spShellDisk = fs.readFileSync(spShellPath, "utf8");
         expect(spShellDisk).toContain('data-testid="sp-client-shell-widget"');
-        expect(spShellDisk).not.toContain('data-ppr-hole="ppr-hole-1"');
-        expect(spShellDisk).toContain('data-ppr-hole="ppr-hole-2"');
-        expect(spShellDisk).toContain('data-ppr-hole="ppr-hole-3"');
-        expect(spShellDisk).toContain('data-ppr-hole="ppr-hole-4"');
+        expect(spShellDisk).not.toContain('data-ppr-hole="ppr-hole-p-1"');
+        expect(spShellDisk).toContain('data-ppr-hole="ppr-hole-p-2"');
+        expect(spShellDisk).toContain('data-ppr-hole="ppr-hole-p-3"');
+        expect(spShellDisk).toContain('data-ppr-hole="ppr-hole-p-4"');
 
         const bailShellPath = path.resolve(".dinou/dist2/t-new-ppr/bailout-search-params/shell.html");
         const bailIndexPath = path.resolve(".dinou/dist2/t-new-ppr/bailout-search-params/index.html");
@@ -8308,14 +8314,14 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
       if (isProd) {
         const { shellPart, streamPart } = splitNewPprWire(raw1);
         expect(shellPart).toContain("window.__DINOU_PPR_RESUME__ = true");
-        expect(shellPart).not.toContain('data-ppr-hole="ppr-hole-1"');
-        expect(shellPart).toContain('data-ppr-hole="ppr-hole-2"');
-        expect(shellPart).toContain('data-ppr-hole="ppr-hole-3"');
-        expect(shellPart).toContain('data-ppr-hole="ppr-hole-4"');
-        expect(streamPart).not.toContain('<template id="ppr-content-ppr-hole-1">');
-        expect(streamPart).toContain('<template id="ppr-content-ppr-hole-2">');
-        expect(streamPart).toContain('<template id="ppr-content-ppr-hole-3">');
-        expect(streamPart).toContain('<template id="ppr-content-ppr-hole-4">');
+        expect(shellPart).not.toContain('data-ppr-hole="ppr-hole-p-1"');
+        expect(shellPart).toContain('data-ppr-hole="ppr-hole-p-2"');
+        expect(shellPart).toContain('data-ppr-hole="ppr-hole-p-3"');
+        expect(shellPart).toContain('data-ppr-hole="ppr-hole-p-4"');
+        expect(streamPart).not.toContain('<template id="ppr-content-ppr-hole-p-1">');
+        expect(streamPart).toContain('<template id="ppr-content-ppr-hole-p-2">');
+        expect(streamPart).toContain('<template id="ppr-content-ppr-hole-p-3">');
+        expect(streamPart).toContain('<template id="ppr-content-ppr-hole-p-4">');
 
         expect(extractRenderCount(raw1, "sp-ppr-page-root")).toBe(
           extractRenderCount(raw2, "sp-ppr-page-root"),
@@ -8961,11 +8967,11 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           expect(fs.existsSync(shellPath)).toBe(true);
           const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
           expect(meta.ppr).toBe(true);
-          expect(meta.holes).toEqual(["ppr-hole-1"]);
+          expect(meta.holes).toEqual(["ppr-hole-p-1"]);
 
           const shellDisk = fs.readFileSync(shellPath, "utf8");
           expect(shellDisk).toContain('data-testid="ppr-static-shell"');
-          expect(shellDisk).toContain('data-ppr-hole="ppr-hole-1"');
+          expect(shellDisk).toContain('data-ppr-hole="ppr-hole-p-1"');
           expect(shellDisk).toContain('data-testid="ppr-promise-fallback"');
           expect(shellDisk).not.toContain("PPR-Promise-OK");
         }
@@ -9478,25 +9484,39 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           checkMeta("t-ppr-mixed-segments/l2-optin", {
             ppr: true,
             pagePpr: false,
-            holes: ["ppr-hole-2", "ppr-hole-3"],
+            holes: [
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+            ],
             hasShell: true,
           });
           checkMeta("t-ppr-mixed-segments/l2-optin/page-ppr", {
             ppr: true,
             pagePpr: true,
-            holes: ["ppr-hole-2", "ppr-hole-3", "ppr-hole-4"],
+            holes: [
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+              "ppr-hole-p-1",
+            ],
             hasShell: true,
           });
           checkMeta("t-ppr-mixed-segments/l2-optin/l3-optout", {
             ppr: true,
             pagePpr: true,
-            holes: ["ppr-hole-2", "ppr-hole-3", "ppr-hole-4"],
+            holes: [
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+              "ppr-hole-p-1",
+            ],
             hasShell: true,
           });
           checkMeta("t-ppr-mixed-segments/l2-optin/l3-optout/static-leaf", {
             ppr: true,
             pagePpr: false,
-            holes: ["ppr-hole-2", "ppr-hole-3"],
+            holes: [
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+              "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+            ],
             hasShell: true,
           });
         }
@@ -11424,8 +11444,8 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
         expect(fs.existsSync(slotJsonPath)).toBe(true);
 
         const shellPageJson = fs.readFileSync(shellPageJsonPath, "utf8");
-        expect(shellPageJson).toContain("ppr-hole-1");
-        expect(shellPageJson).toContain("ppr-hole-2");
+        expect(shellPageJson).toContain("ppr-hole-p-1");
+        expect(shellPageJson).toContain("ppr-hole-p-2");
         expect(shellPageJson).not.toContain("{}");
 
         const slotJson = fs.readFileSync(slotJsonPath, "utf8");
@@ -11517,7 +11537,7 @@ test.describe("🏗️ Tests de Generación Estática Completa", () => {
           .getByTestId("ppr-hole-uid")
           .getAttribute("data-uid");
         expect(slotUid).toMatch(/^_slot_ppr-direct-promise-slot_dS_/);
-        expect(holeUid).toMatch(/^_hole_ppr-hole-1_dS_/);
+        expect(holeUid).toMatch(/^_hole_ppr-hole-p-1_dS_/);
 
         const shellStamp1 = (
           await page.getByTestId("ppr-shell-stamp").textContent()

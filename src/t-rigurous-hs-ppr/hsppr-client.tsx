@@ -365,10 +365,17 @@ export function HsPprAutomatedSuiteRunner() {
       }
 
       // Dynamic holes must NOT be resolved in shell; their fallbacks must be in shell and resolved content in stream
-      // Note: ppr-hole-1 = L1 Hole, ppr-hole-2 = @sidebar Hole, boundary #3 = Static <Suspense> (resolved in shell, not a hole!),
-      // ppr-hole-4 = Page A Hole 1, ppr-hole-5 = Page A Hole 2 (nested <Suspense> inside Hole 2 deduplicated, so no ppr-hole-6)
+      // Segment-scoped hole IDs:
+      //   L1 layout: ppr-hole-l-t-rigurous-hs-ppr-1 (L1 Hole), ppr-hole-l-t-rigurous-hs-ppr-2 (@sidebar Hole)
+      //   Page A: boundary #1 = Static <Suspense> (resolved in shell, not a hole!),
+      //           ppr-hole-p-2 = Page A Hole 1, ppr-hole-p-3 = Page A Hole 2 (nested <Suspense> inside Hole 2 deduplicated, so no ppr-hole-p-4)
       if (isProdMode) {
-        for (const holeIdx of ["ppr-hole-1", "ppr-hole-2", "ppr-hole-4", "ppr-hole-5"]) {
+        for (const holeIdx of [
+          "ppr-hole-l-t-rigurous-hs-ppr-1",
+          "ppr-hole-l-t-rigurous-hs-ppr-2",
+          "ppr-hole-p-2",
+          "ppr-hole-p-3",
+        ]) {
           if (!shell.includes(`data-ppr-hole="${holeIdx}"`)) {
             throw new Error(`Missing data-ppr-hole="${holeIdx}" placeholder in shell.html`);
           }
@@ -377,11 +384,11 @@ export function HsPprAutomatedSuiteRunner() {
           }
         }
       }
-      if (shell.includes('data-ppr-hole="ppr-hole-3"') || stream.includes('id="ppr-content-ppr-hole-3"')) {
-        throw new Error("Static <Suspense> boundary #3 should resolve in shell.html and NOT register ppr-hole-3!");
+      if (shell.includes('data-ppr-hole="ppr-hole-p-1"') || stream.includes('id="ppr-content-ppr-hole-p-1"')) {
+        throw new Error("Static <Suspense> boundary #1 on Page A should resolve in shell.html and NOT register ppr-hole-p-1!");
       }
-      if (stream.includes('id="ppr-content-ppr-hole-6"')) {
-        throw new Error("Nested <Suspense> inside Hole 2 should NOT register an extra ppr-hole-6!");
+      if (stream.includes('id="ppr-content-ppr-hole-p-4"')) {
+        throw new Error("Nested <Suspense> inside Hole 2 should NOT register an extra ppr-hole-p-4!");
       }
       if (
         extractIdText(stream, "hsppr-l1-hole-query") !== "l-wire" ||
@@ -399,7 +406,7 @@ export function HsPprAutomatedSuiteRunner() {
       if (extractIdText(optSplit.shell, "hsppr-static-optout-seq") !== "100") {
         throw new Error("Expected /t-rigurous-hs-ppr/static-optout (ppr=false) to pre-render staticOptOutSeq=100 in shell");
       }
-      if (optSplit.shell.includes('data-ppr-hole="ppr-hole-3"') || optSplit.stream.includes('id="ppr-content-ppr-hole-3"')) {
+      if (optSplit.shell.includes('data-ppr-hole="ppr-hole-p-') || optSplit.stream.includes('id="ppr-content-ppr-hole-p-')) {
         throw new Error("Expected /t-rigurous-hs-ppr/static-optout (ppr=false) not to emit any page-level PPR holes");
       }
 
@@ -711,7 +718,12 @@ export function HsPprAutomatedSuiteRunner() {
       });
       const { shell, stream } = splitPprWire(await wireRes.text());
       if (isProdMode) {
-        for (const holeIdx of ["ppr-hole-1", "ppr-hole-2", "ppr-hole-3", "ppr-hole-4"]) {
+        for (const holeIdx of [
+          "ppr-hole-l-t-rigurous-hs-ppr-1",
+          "ppr-hole-l-t-rigurous-hs-ppr-2",
+          "ppr-hole-l-t-rigurous-hs-ppr_nested-1",
+          "ppr-hole-p-1",
+        ]) {
           if (!shell.includes(`data-ppr-hole="${holeIdx}"`)) {
             throw new Error(`Nested PPR shell.html missing data-ppr-hole="${holeIdx}"`);
           }
@@ -828,8 +840,8 @@ export function HsPprAutomatedSuiteRunner() {
           )} (expected 100)`
         );
       }
-      if (isProdMode && !stream.includes('id="ppr-content-ppr-hole-4"')) {
-        throw new Error("Streamed ppr-hole-4 missing after ancestor layout propagation on /t-rigurous-hs-ppr/nested");
+      if (isProdMode && !stream.includes('id="ppr-content-ppr-hole-p-1"')) {
+        throw new Error("Streamed ppr-hole-p-1 missing after ancestor layout propagation on /t-rigurous-hs-ppr/nested");
       }
 
       await hspprMutateState({

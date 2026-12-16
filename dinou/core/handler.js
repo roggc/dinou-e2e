@@ -5468,6 +5468,17 @@ async function handleRequestInner(request, platformContext = {}, cspNonceHolder 
                     cachedItem.metadata?.generatedAt,
                   generatedAt: leafLayout.generatedAt,
                 };
+                if (isPprRoute) {
+                  updatedMeta.holes = Array.from(
+                    new Set(
+                      [
+                        ...recomposedHtml.matchAll(
+                          /data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g
+                        ),
+                      ].map((m) => m[1])
+                    )
+                  );
+                }
                 const recomposedEtag =
                   !isPprRoute && (updatedMeta.status || 200) === 200
                     ? computeHtmlEtag(recomposedHtml)

@@ -257,17 +257,17 @@ await runTest(
 
       assert.deepEqual(
         holes,
-        ["ppr-hole-1"],
-        `Expected PPR build to register ['ppr-hole-1'], but got ${JSON.stringify(holes)}`
+        ["ppr-hole-p-1"],
+        `Expected PPR build to register ['ppr-hole-p-1'], but got ${JSON.stringify(holes)}`
       );
 
       const holeEl = findElementByType(
         pprShellTree,
-        (n) => n?.props?.["data-ppr-hole"] === "ppr-hole-1"
+        (n) => n?.props?.["data-ppr-hole"] === "ppr-hole-p-1"
       );
       assert.ok(
         holeEl,
-        "Expected static PPR shell to contain data-ppr-hole='ppr-hole-1' fallback wrapper"
+        "Expected static PPR shell to contain data-ppr-hole='ppr-hole-p-1' fallback wrapper"
       );
     });
   }

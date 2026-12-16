@@ -1303,10 +1303,16 @@ async function handlePprResume({
         : null;
 
       let holes = Array.isArray(metadata?.holes) ? metadata.holes : null;
-      if ((!holes || holes.length === 0) && typeof shellPrelude === "string") {
-        const extracted = [
-          ...shellPrelude.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g),
-        ].map((m) => m[1]);
+      if (typeof shellPrelude === "string") {
+        const extracted = Array.from(
+          new Set(
+            [
+              ...shellPrelude.matchAll(
+                /data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g
+              ),
+            ].map((m) => m[1])
+          )
+        );
         if (extracted.length > 0 || Array.isArray(metadata?.holes)) {
           holes = extracted;
         }

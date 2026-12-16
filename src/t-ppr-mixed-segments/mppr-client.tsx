@@ -193,9 +193,13 @@ export function MpprSuiteRunner() {
         throw new Error("F->T->F failed to pre-render L1 suspense, L2 noDynamic, or Page(false) suspense in shell");
       }
       if (isProdMode) {
-        const shellHoles = [...ftf.shell.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map((m) => m[1]);
-        if (JSON.stringify(shellHoles) !== JSON.stringify(["ppr-hole-2", "ppr-hole-3"])) {
-          throw new Error(`F->T->F expected holes [ppr-hole-2, ppr-hole-3], got ${JSON.stringify(shellHoles)}`);
+        const expectedL2Holes = [
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+        ];
+        const shellHoles = [...ftf.shell.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map((m) => m[1]);
+        if (JSON.stringify(shellHoles) !== JSON.stringify(expectedL2Holes)) {
+          throw new Error(`F->T->F expected holes ${JSON.stringify(expectedL2Holes)}, got ${JSON.stringify(shellHoles)}`);
         }
       }
       if (
@@ -205,12 +209,17 @@ export function MpprSuiteRunner() {
         throw new Error("F->T->F streamed holes did not receive live query params");
       }
 
-      // F->T->T: adds ppr-hole-4 for Page(true)
+      // F->T->T: adds ppr-hole-p-1 for Page(true)
       const ftt = splitPprWire(fttHtml);
       if (isProdMode) {
-        const fttHoles = [...ftt.shell.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map((m) => m[1]);
-        if (JSON.stringify(fttHoles) !== JSON.stringify(["ppr-hole-2", "ppr-hole-3", "ppr-hole-4"])) {
-          throw new Error(`F->T->T expected holes [ppr-hole-2, ppr-hole-3, ppr-hole-4], got ${JSON.stringify(fttHoles)}`);
+        const expectedFttHoles = [
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+          "ppr-hole-p-1",
+        ];
+        const fttHoles = [...ftt.shell.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map((m) => m[1]);
+        if (JSON.stringify(fttHoles) !== JSON.stringify(expectedFttHoles)) {
+          throw new Error(`F->T->T expected holes ${JSON.stringify(expectedFttHoles)}, got ${JSON.stringify(fttHoles)}`);
         }
       }
       if (extractIdText(ftt.stream, "mppr-ftt-page-hole-query") !== "ftt-p") {
@@ -242,13 +251,18 @@ export function MpprSuiteRunner() {
         throw new Error("F->T->F->T failed to resolve L1(false) and L3(false) <Suspense> statically in shell");
       }
       if (isProdMode) {
-        const holes = [...ftft.shell.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map((m) => m[1]);
-        if (JSON.stringify(holes) !== JSON.stringify(["ppr-hole-2", "ppr-hole-3", "ppr-hole-4"])) {
+        const expectedFtftHoles = [
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+          "ppr-hole-p-1",
+        ];
+        const holes = [...ftft.shell.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map((m) => m[1]);
+        if (JSON.stringify(holes) !== JSON.stringify(expectedFtftHoles)) {
           throw new Error(`F->T->F->T hole offset drifted! Got ${JSON.stringify(holes)}`);
         }
       }
       if (extractIdText(ftft.stream, "mppr-ftft-page-hole-query") !== "alt-p") {
-        throw new Error("F->T->F->T ppr-hole-4 did not stream alt-p");
+        throw new Error("F->T->F->T ppr-hole-p-1 did not stream alt-p");
       }
 
       const ftff = splitPprWire(ftffHtml);
@@ -256,9 +270,13 @@ export function MpprSuiteRunner() {
         throw new Error("F->T->F->F leaf page static <Suspense> missing from shell");
       }
       if (isProdMode) {
-        const leafHoles = [...ftff.shell.matchAll(/data-ppr-hole="(ppr-hole-\d+)"/g)].map((m) => m[1]);
-        if (JSON.stringify(leafHoles) !== JSON.stringify(["ppr-hole-2", "ppr-hole-3"])) {
-          throw new Error(`F->T->F->F expected [ppr-hole-2, ppr-hole-3], got ${JSON.stringify(leafHoles)}`);
+        const expectedLeafHoles = [
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-2",
+          "ppr-hole-l-t-ppr-mixed-segments_l2-optin-3",
+        ];
+        const leafHoles = [...ftff.shell.matchAll(/data-ppr-hole="(ppr-hole-[a-zA-Z0-9_-]+)"/g)].map((m) => m[1]);
+        if (JSON.stringify(leafHoles) !== JSON.stringify(expectedLeafHoles)) {
+          throw new Error(`F->T->F->F expected ${JSON.stringify(expectedLeafHoles)}, got ${JSON.stringify(leafHoles)}`);
         }
       }
 

@@ -1052,11 +1052,27 @@ async function revalidatePage(reqPath, internalOptions = {}) {
             }
             currentMeta.ppr = true;
             currentMeta.pagePpr = Boolean(isPagePpr);
+            const hasScopedLayoutHoles =
+              leafHoles.length === 0 ||
+              leafHoles.every((h) => String(h).startsWith("ppr-hole-l-"));
             const mergedHoles =
-              onlyRefreshSlots && Array.isArray(currentMeta.holes)
-                ? currentMeta.holes
+              onlyRefreshSlots && didSpliceOnlyPageSlots && Array.isArray(currentMeta.holes)
+                ? hasScopedLayoutHoles
+                  ? Array.from(
+                      new Set([
+                        ...leafHoles,
+                        ...currentMeta.holes.filter(
+                          (h) => !String(h).startsWith("ppr-hole-l-")
+                        ),
+                      ])
+                    )
+                  : currentMeta.holes
                 : Array.from(new Set([...leafHoles, ...pageHoles]));
-            if (mergedHoles.length > 0 || !Array.isArray(currentMeta.holes)) {
+            if (
+              mergedHoles.length > 0 ||
+              !didSpliceOnlyPageSlots ||
+              !Array.isArray(currentMeta.holes)
+            ) {
               currentMeta.holes = mergedHoles;
             }
           } else {

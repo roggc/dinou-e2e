@@ -233,7 +233,7 @@ console.log(
     });
   });
   assert.equal(pprDyn.value, false);
-  assert.deepEqual(holes, ["ppr-hole-1"]);
+  assert.deepEqual(holes, ["ppr-hole-p-1"]);
 
   // 1f. normalizeRevalidatePath relative URL resolution -> does NOT trip headers bailout proxy
   const { ctx: revHeaderCtx, dynamicState: revHeaderDyn } = makeContext({

@@ -466,11 +466,11 @@ console.log(
     });
   });
 
-  assert.deepEqual(registeredHoles, ["ppr-hole-1", "ppr-hole-2"]);
+  assert.deepEqual(registeredHoles, ["ppr-hole-p-1", "ppr-hole-p-2"]);
   const shellJson = serializeJSX(shellTree);
   assert.ok(shellJson.includes("StaticBanner") || shellJson.includes("BannerOK"));
-  assert.ok(shellJson.includes("ppr-hole-1"));
-  assert.ok(shellJson.includes("ppr-hole-2"));
+  assert.ok(shellJson.includes("ppr-hole-p-1"));
+  assert.ok(shellJson.includes("ppr-hole-p-2"));
   assert.ok(!shellJson.includes("{}"), "shell.page.json must not contain empty '{}' Promise artifacts");
 
   // 3b. PPR Runtime spliceDynamicHolesIntoShell traverses sibling Promise<ReactNode> + resolves dynamic hole useId()
@@ -522,7 +522,7 @@ console.log(
   assert.equal(resolvedHole1.props.children.props.children, "HoleOneFresh");
   assert.match(
     resolvedHole1.props.children.props["data-uid"],
-    /^_hole_ppr-hole-1_dS_/
+    /^_hole_ppr-hole-p-1_dS_/
   );
 
   const holeBoundary2 = spliced.props.children[3].props.children;
@@ -533,7 +533,7 @@ console.log(
   assert.equal(resolvedHole2[0].props.children.props.children, "HoleTwoFreshA");
   assert.match(
     resolvedHole2[0].props.children.props["data-uid"],
-    /^_hole_ppr-hole-2_dS_/
+    /^_hole_ppr-hole-p-2_dS_/
   );
 
   // 3c. <DinouCacheSlot>{getMetricsTable()}</DinouCacheSlot> persists resolved DOM tree & slot-scoped useId()
@@ -649,7 +649,7 @@ console.log(
           Promise.resolve(React.createElement("p", null, "Streamed Hole"))
         )
       ),
-      ["ppr-hole-1"],
+      ["ppr-hole-p-1"],
       writer,
       new TextEncoder(),
       null,
@@ -659,9 +659,9 @@ console.log(
   assert.ok(Date.now() - tStream < 80);
   assert.equal(settled, false);
   assert.equal(writtenChunks.length, 1);
-  assert.ok(writtenChunks[0].includes("ppr-content-ppr-hole-1"));
+  assert.ok(writtenChunks[0].includes("ppr-content-ppr-hole-p-1"));
 
-  // PPR Build inside <Suspense> registers ppr-hole-1 on Client Component Flight Promise prop
+  // PPR Build inside <Suspense> registers ppr-hole-p-1 on Client Component Flight Promise prop
   const pprCtx = createMockRequestContext({ isSSG: true });
   let holes = [];
   await requestStorage.run(pprCtx, async () => {
@@ -677,7 +677,7 @@ console.log(
       holes = getRegisteredHoles();
     });
   });
-  assert.deepEqual(holes, ["ppr-hole-1"]);
+  assert.deepEqual(holes, ["ppr-hole-p-1"]);
 }
 
 console.log(
@@ -829,7 +829,7 @@ export default function IsgCatalogPage({ params }: { params: { slug: string } })
   // 5a. Verify PPR artifacts & <DinouCacheSlot> direct Promise persistence
   const pprShellJson = await fsStorage.get("ppr-promise/shell.page.json");
   assert.ok(pprShellJson?.content, "Expected ppr-promise/shell.page.json");
-  assert.ok(pprShellJson.content.includes("ppr-hole-1"));
+  assert.ok(pprShellJson.content.includes("ppr-hole-p-1"));
   assert.ok(!pprShellJson.content.includes("{}"));
 
   const miniSlotJson = await fsStorage.get(
