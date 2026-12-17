@@ -1,8 +1,8 @@
 # Dinou RFC / Technical Design: Native Request URL Rewrite Support (`context.rewrite`)
 
-- **Target Version:** `dinou@10.2.2` (or `10.3.0`)
+- **Target Version:** `dinou@10.3.0`
 - **Baseline Analyzed:** `dinou@10.2.1`
-- **Implementation Status:** Implemented & E2E-verified (including live Chrome SPA cross-layout navigation & unit/E2E suites) in Tiendly's ejected `dinou/` core; ready for `dinou-e2e` & upstream integration.
+- **Implementation Status:** Implemented & E2E-verified across all bundlers (`esbuild`, `rollup`, `webpack`), all 3 browsers (`chromium`, `firefox`, `webkit`), multi-tenant concurrency stampede tests, and full `dinou-e2e` GitHub Actions matrix (Node, Cloudflare Workers, Deno, Bun, dev & prod).
 - **Subsystems:** Plugin Middleware (`onRequest`), Universal Rewrite Module (`rewrite.js`), Universal Request Handler (`handler.js`), Request Context ALS (`request-context.js`), Relative Cache Revalidation (`cache-revalidate.js`), Segmented Client SPA Routers (`client.jsx` & `client-webpack.jsx`), 3D Cube Cache System (X / Y / Z), Security / CSRF
 - **Motivating Use Cases:** Multi-tenant SaaS storefronts with wildcard subdomains (`taller-norte.tiendly.com`, `taller-norte.localhost:3000`) and verified custom domains (`www.tallernorte.es`) in **Tiendly**, plus cookie/header A/B experiments, i18n locale routing, and vanity URLs.
 
@@ -561,3 +561,213 @@ All 4 Tiendly multi-tenant items have been implemented and E2E-verified in Chrom
 2. Pluggable `DomainAdapter` in `src/server/adapters/domains.ts` (simulated DNS/TLS in demo mode, `node:dns/promises` CNAME+TXT fallback in prod, swappable for Cloudflare for SaaS / Caddy On-Demand TLS).
 3. White-label storefront `src/storefront/[shop]/` (using Dinou `reset_layout`, `/about` sibling route, branded `not_found.tsx`, and shared `<DinouCacheSlot>` catalog cache).
 4. `tiendly-multitenant-domains` plugin in `dinou.config.ts` using `getEffectiveHost` + chained `context.rewrite()`, plus the **"Dominio propio y escaparate de marca blanca"** manager in `/ops/[shop]`.
+
+---
+
+## 11. Developer & Coding-Agent Guide (`dinou-docs` Reference)
+
+> This section is written from the perspective of an application developer (or AI coding agent) building a Dinou app with `context.rewrite()`, intended as the direct source of truth for user-facing documentation in `dinou-docs`.
+
+### 11.1. What `context.rewrite()` Does (and When to Use It)
+
+`context.rewrite(target, options?)` lets a Dinou plugin (`onRequest` in `dinou.config.ts` / `dinou.config.mjs`) transparently render **another internal route** in your `src/` directory **without changing the URL in the user's browser**.
+
+- Use **`context.res.redirect()`** when the browser URL *should* change (e.g., redirecting unauthenticated users to `/login` or canonicalizing an old URL).
+- Use **`context.rewrite()`** when the browser URL *must stay the same* while serving a different internal page/layout:
+  - **Multi-tenant SaaS & white-label custom domains** (`acme.myapp.com/` or `www.acme.es/products` → `/storefront/acme/products`)
+  - **Cookie / header / geo A/B experiments** (`/pricing` → `/_experiments/pricing-b` while keeping `/pricing` in the address bar)
+  - **i18n / locale prefix routing** (`/about` → `/es/about`)
+  - **Vanity URLs & custom status pages** (`/old-promo` → `/promo-archive` with `{ status: 410 }`)
+
+You only write **one rewrite rule on logical paths** (`context.req.path`, such as `"/"` or `"/products"`). Dinou automatically handles:
+- Initial HTML SSR, cached SSG/ISR, and streaming PPR (`handlePprResume` + automatic CSP `nonce` stamping)
+- Client SPA soft navigation (`<Link>`, `useRouter()`, `popstate`, `router.refresh()`) across `/____rsc_page____/*` and `/____rsc_layout____/*`
+- Granular `<DinouCacheSlot>` refreshes (`/____rsc_slot____/*`)
+- Server Functions (`revalidatePath("./")` vs `redirect("./gracias")`)
+- All runtimes (Node.js, Cloudflare Workers, Deno, Bun, Netlify) and all bundlers (Esbuild, Rollup, Webpack)
+
+*(Note: Static assets in `public/` and built client bundles in `.dinou/dist3/` are served before `onRequest`, so your rewrite rules will never accidentally intercept JS, CSS, or font files. In `dinou export-static`, there is no server runtime, so `onRequest` / `context.rewrite()` is a clean no-op.)*
+
+---
+
+### 11.2. Quick-Start Examples
+
+#### A. Multi-Tenant Subdomains & Custom Domains (with `getEffectiveHost`)
+
+```ts
+// dinou.config.ts
+import { getEffectiveHost, type DinouConfig } from "dinou/config";
+// Also available from "dinou/server"
+
+const CUSTOM_DOMAINS: Record<string, string> = {
+  "www.tallernorte.es": "taller-norte",
+};
+
+const config: DinouConfig = {
+  // Enable ONLY if Dinou sits behind a trusted reverse proxy (Nginx, Cloudflare, ALB)
+  // that sets and sanitizes X-Forwarded-Host:
+  security: {
+    trustProxy: false,
+  },
+  plugins: [
+    {
+      name: "multi-tenant-router",
+      onRequest(request, context) {
+        const host = getEffectiveHost(request, context);
+        const p = context.req.path;
+
+        // Resolve tenant slug from custom domain or wildcard subdomain (*.myapp.com / *.localhost)
+        let slug = CUSTOM_DOMAINS[host];
+        if (!slug && host.endsWith(".localhost")) {
+          slug = host.slice(0, -".localhost".length);
+        }
+        if (!slug) return;
+
+        // Attach tenant metadata for downstream plugins & Server Components via getContext()
+        context.tenant = { slug, host };
+
+        // Rewrite public tenant paths -> internal white-label route tree `src/storefront/[shop]/`
+        // Guard against double-rewriting internal paths or shared marketplace routes (`/item/*`)
+        if (p === "/") {
+          context.rewrite(`/storefront/${slug}`);
+        } else if (!p.startsWith("/storefront/") && !p.startsWith("/item/")) {
+          context.rewrite(`/storefront/${slug}${p}`);
+        }
+      },
+    },
+  ],
+};
+
+export default config;
+```
+
+Pair this with a white-label layout folder using `reset_layout` and a tenant-scoped `not_found.tsx`:
+
+```text
+src/
+├── layout.tsx                          # Main platform RootLayout
+├── item/[id]/page.tsx                  # Shared non-rewritten route (uses RootLayout cleanly)
+└── storefront/[shop]/
+    ├── reset_layout                    # Empty marker file: isolates tenant <html>/<body> from RootLayout
+    ├── layout.tsx                      # Tenant-branded layout
+    ├── layout_functions.ts             # export const ppr = true; export const revalidate = 3600;
+    ├── not_found.tsx                   # Tenant-branded 404 page
+    ├── page.tsx                        # Rewritten from "/"
+    └── products/
+        ├── page.tsx                    # Rewritten from "/products"
+        └── page_functions.ts           # export const ppr = true; export const revalidate = 3600;
+```
+
+#### B. Cookie A/B Experiment + Atomic Layout Swap (`router.refresh()`)
+
+```ts
+// dinou.config.ts
+{
+  name: "ab-experiment",
+  onRequest(request, context) {
+    if (context.req.path === "/shop") {
+      const cookie = request.headers.get("cookie") || "";
+      const bucket = cookie.includes("exp_shop=beta") ? "beta" : "alpha";
+      // Default `clientCache: "dynamic"` ensures <Link prefetch> and `router.refresh()`
+      // always re-evaluate the cookie and atomically swap layouts if the bucket changed.
+      return context.rewrite(`/internal/shop/${bucket}`);
+    }
+  },
+}
+```
+
+#### C. Chaining Plugins vs Short-Circuiting (`return`)
+
+`context.rewrite()` returns a branded sentinel (`DinouRewriteResult`), giving you explicit control over plugin execution order:
+
+- **Chain downstream plugins (do NOT `return`):** call `context.rewrite("/ops/acme")` without returning it. Downstream plugins (RBAC auth guards, CSP nonce stamping, analytics/logging) will still execute and see `context.req.path === "/ops/acme"`, `context.req.publicPath === <original>`, and `context.req.rewritten === true`.
+- **Stop subsequent plugins (explicit `return`):** `return context.rewrite("/internal/promo")` short-circuits the remaining `onRequest` plugins immediately and proceeds straight to rendering `/internal/promo`.
+
+#### D. Query Policies & HTTP Status Overrides
+
+```ts
+// Merge target query params on top of incoming params (default)
+context.rewrite("/catalog/featured?source=promo&sort=desc"); // query: "merge"
+
+// Replace incoming query params completely
+context.rewrite("/catalog/featured?source=promo", { query: "replace" });
+
+// Keep only incoming query params (ignore target query string)
+context.rewrite("/catalog/featured?ignored=1", { query: "preserve" });
+
+// Render an archived page with HTTP 410 Gone and keep its static client cache policy
+return context.rewrite("/archive/legacy-offer", {
+  status: 410,
+  clientCache: "preserve",
+});
+```
+
+---
+
+### 11.3. API & Runtime Behavior Quick Reference
+
+| Surface | Behavior on Rewritten Routes |
+|---|---|
+| `context.rewrite(target, opts?)` | Valid **only inside `plugin.onRequest(request, context)`** (throws if called in Server Components, `getProps()`, or Server Functions). |
+| `opts.query` | `"merge"` (default) \| `"replace"` \| `"preserve"`. |
+| `opts.status` | Optional document HTTP status code override (e.g. `200`, `404`, `410`). Ignored on internal `/____rsc_*` wire fetches. |
+| `opts.varyOnHost` | Default `true`. Appends `Vary: Host` (plus `X-Forwarded-Host` when `security.trustProxy: true`). Set `false` only if your rewrite does not depend on host. |
+| `opts.clientCache` | Default `"dynamic"` (re-evaluates `onRequest` on `<Link prefetch>` & SPA re-visits — required for cookie/header A/B routing). Set `"preserve"` to honor the target route's static `revalidate` client cache when the rewrite is deterministic. |
+| `getEffectiveHost(req, ctx, opts?)` | Returns normalized lowercase hostname (strip port by default; pass `{ includePort: true }` to keep port). Ignores `X-Forwarded-Host` unless `security.trustProxy: true` or `DINOU_TRUST_PROXY=true`. |
+| `context.req.path` | The **internal rewritten pathname** (e.g. `"/storefront/taller-norte/products"`). |
+| `context.req.publicPath` | The **public browser pathname** (e.g. `"/products"`). Equal to `req.path` when not rewritten. |
+| `context.req.rewritten` | `true` if `context.rewrite()` was applied to this request, `false` otherwise. |
+| `context.req.isInternalEndpoint` | `true` on internal Dinou wire endpoints (`/____rsc_*`, `/____server_function____`). |
+| `usePathname()` | Returns the **public browser pathname** cleanly with zero React `#418` hydration mismatch (even on pre-rendered static/PPR shells). |
+| `revalidatePath("./")` / `revalidatePage("./")` / `revalidateLayout("./")` in Server Functions | Automatically resolves against the **internal rewritten path** on the server AND evicts the matching **public URL** from the browser's client router cache. |
+| `redirect("./gracias")` in Server Functions | Automatically resolves against the **public browser URL** (navigates to `/gracias`, never leaking `/storefront/taller-norte/gracias`). |
+| `no_layout` targets | Supported on both direct SSR and soft `<Link>` SPA navigation (unmounts previous layout cleanly). |
+
+---
+
+### 11.4. Caching, 3D Cube & Multi-Tenant Best Practices (Critical Rules)
+
+1. **Always include the tenant ID in `<DinouCacheSlot id={...}>` on multi-tenant routes (CRITICAL):**
+   - By design, `<DinouCacheSlot>` keys its cache globally by its `id` prop (`slots/${slotId}/slot.json`), which allows truly global fragments (like a shared header or announcement banner) to be reused across pages.
+   - Therefore, **any `<DinouCacheSlot>` inside a multi-tenant route MUST include the tenant identifier in its `id`** so tenants never overwrite or read each other's cached slot:
+     ```tsx
+     // ❌ WRONG in multi-tenant routes — both tenants share slots/products-slot/slot.json!
+     <DinouCacheSlot id="products-slot" revalidate={3600}>
+       {() => <TenantCatalog shop={params.shop} />}
+     </DinouCacheSlot>
+
+     // ✅ CORRECT — each tenant has an isolated slot key: slots/products-taller-norte/slot.json
+     <DinouCacheSlot id={`products-${params.shop}`} revalidate={3600}>
+       {() => <TenantCatalog shop={params.shop} />}
+     </DinouCacheSlot>
+     ```
+2. **Never store per-user or per-request private data inside `<DinouCacheSlot>`:**
+   - `<DinouCacheSlot>` is a shared public/catalog fragment cache.
+   - Private, user-specific, or request-header/cookie-dependent data (shopping carts, authenticated user panels, secret tokens, live request context via `getContext()`) must live in a **dynamic `<Suspense>` PPR hole**, not inside `<DinouCacheSlot>`:
+     ```tsx
+     export default function TenantProductsPage({ params }: { params: { shop: string } }) {
+       return (
+         <section>
+           {/* Cached per-tenant catalog (3D Vertical Micro-ISR) */}
+           <DinouCacheSlot id={`products-${params.shop}`} revalidate={3600}>
+             {() => <CatalogGrid shop={params.shop} />}
+           </DinouCacheSlot>
+
+           {/* Per-request private data streamed via PPR <Suspense> hole */}
+           <Suspense fallback={<CartSkeleton />}>
+             <PrivateUserCart shop={params.shop} />
+           </Suspense>
+         </section>
+       );
+     }
+     ```
+3. **3D Cube storage isolation is automatic for pages and layouts:**
+   - Pre-rendered and on-demand ISG/PPR artifacts in `.dinou/dist2/` (and `inFlightGenerations` stampede keys) are always keyed by the **internal rewritten path** (e.g. `/storefront/taller-norte/products` vs `/storefront/tienda-sur/products`), never by the shared public path (`/products`).
+   - Cached HTML/PPR shells on disk remain 100% pure (rewrite bootstrap scripts are streamed at response exit time, never persisted to storage), and cached HTML `ETag`/`304` is automatically bypassed on rewritten responses to prevent stale cross-variant responses.
+4. **Never trust `X-Forwarded-Host` without a real reverse proxy:**
+   - Leave `security.trustProxy: false` (the default) unless your deployment terminates HTTP behind a proxy that overwrites `X-Forwarded-Host`. Using `getEffectiveHost(request, context)` enforces this automatically.
+5. **Security constraints enforced automatically by Dinou:**
+   - **Same-app internal paths only:** `context.rewrite()` throws on external URLs (`https://...`), protocol-relative URLs (`//...`), backslashes (`\`), relative traversal (`.`, `..`, `%2e%2e`), control characters, malformed percent-encoding, and reserved Dinou internal prefixes (`/____rsc_*`, `/____server_function____`, `/__dinou_*`, `/.dinou`, `/__dinou_dist2`).
+   - **Loop protection:** at most **4 rewrites per request** (`MAX_REWRITES = 4`); a 5th rewrite throws immediately.
+   - **Anti-forging on `/____rsc_layout____/*`:** forged `X-Dinou-Target-Path` headers referencing layouts outside the target route's active layout chain are rejected with `403 Forbidden`.
+   - **Local multi-tenant testing:** `http://<tenant>.localhost:3000/` resolves directly to `127.0.0.1` in Chromium, Firefox, and WebKit (RFC 6761) with zero `/etc/hosts` configuration required.

@@ -485,18 +485,31 @@ export default defineConfig({
           return;
         }
 
-        // Multi-tenant subdomain host rewrite (taller-norte.localhost)
+        // Multi-tenant subdomain host rewrite (taller-norte.localhost & tienda-sur.localhost)
         const host = getEffectiveHost(request, context);
-        if (host === "taller-norte.localhost") {
-          context.tenantHost = { shopSlug: "taller-norte", hostname: host };
-          if (p === "/") {
-            context.rewrite("/storefront/taller-norte");
-          } else if (
-            !p.startsWith("/storefront/") &&
-            !p.startsWith("/item/") &&
-            !p.startsWith("/ops/")
-          ) {
-            context.rewrite("/storefront/taller-norte" + p);
+        const tenantSlug =
+          host === "taller-norte.localhost"
+            ? "taller-norte"
+            : host === "tienda-sur.localhost"
+              ? "tienda-sur"
+              : null;
+        if (tenantSlug) {
+          // Leave /catalog free of custom plugin context properties and under non-PPR /tenants/
+          // so handler.js exercises full inFlightGenerations stampede coalescing under multi-tenant concurrency!
+          if (p === "/catalog") {
+            context.rewrite("/tenants/" + tenantSlug + "/catalog");
+          } else {
+            context.tenantHost = { shopSlug: tenantSlug, hostname: host };
+            if (p === "/") {
+              context.rewrite("/storefront/" + tenantSlug);
+            } else if (
+              !p.startsWith("/storefront/") &&
+              !p.startsWith("/tenants/") &&
+              !p.startsWith("/item/") &&
+              !p.startsWith("/ops/")
+            ) {
+              context.rewrite("/storefront/" + tenantSlug + p);
+            }
           }
         }
       },
@@ -724,6 +737,104 @@ export default function StorefrontPage({ params }: { params: { shop: string } })
       </Suspense>
     </section>
   );
+}
+`
+      );
+
+      // Storefront [shop]/products — cold on-demand PPR + DinouCacheSlot + private per-request hole
+      // Used to stress 2-tenant concurrent isolation on the exact same public path `/products`
+      write(
+        "src/storefront/[shop]/products/page_functions.ts",
+        `export const ppr = true;
+export const revalidate = 3600;
+export function getStaticPaths() { return []; }
+`
+      );
+      write(
+        "src/storefront/[shop]/products/page.tsx",
+        `import { Suspense } from "react";
+import { getContext } from "dinou";
+import { DinouCacheSlot } from "dinou/server";
+
+const TENANT_SECRETS: Record<string, string> = {
+  "taller-norte": "PRIV_NORTH_441",
+  "tienda-sur": "PRIV_SOUTH_882",
+};
+
+async function ProductsPrivateHole({ shop }: { shop: string }) {
+  await new Promise((r) => setTimeout(r, 15));
+  const ctx = getContext() as any;
+  const reqSecret = ctx?.req?.headers?.["x-tenant-secret"] || "none";
+  return (
+    <span id="prod-private-hole">
+      {\`PROD_HOLE:\${shop}|ctx=\${ctx?.tenantHost?.shopSlug || "none"}|hdr=\${reqSecret}|pub=\${ctx?.req?.publicPath}|int=\${ctx?.req?.path}\`}
+    </span>
+  );
+}
+
+export default async function StorefrontProductsPage({ params }: { params: { shop: string } }) {
+  await new Promise((r) => setTimeout(r, 15));
+  const secret = TENANT_SECRETS[params.shop] || "UNKNOWN";
+  return (
+    <section id="storefront-products">
+      <span id="prod-shell">{\`PROD_SHELL:\${params.shop}:\${secret}\`}</span>
+      <DinouCacheSlot id={\`tenant-products-\${params.shop}\`} revalidate={3600}>
+        {async () => {
+          await new Promise((r) => setTimeout(r, 10));
+          return <span id="prod-slot">{\`PROD_SLOT:\${params.shop}:\${secret}\`}</span>;
+        }}
+      </DinouCacheSlot>
+      <Suspense fallback={<span>FB_PROD</span>}>
+        <ProductsPrivateHole shop={params.shop} />
+      </Suspense>
+    </section>
+  );
+}
+`
+      );
+
+      // Pure non-PPR ISG tenant route (/tenants/[shop]/catalog) with no custom plugin context
+      // Exercises handler.js inFlightGenerations stampede coalescing across 2 concurrent tenants!
+      write("src/tenants/[shop]/reset_layout", "");
+      write(
+        "src/tenants/[shop]/layout_functions.ts",
+        `export const revalidate = 3600;
+export function getStaticPaths() { return []; }
+`
+      );
+      write(
+        "src/tenants/[shop]/layout.tsx",
+        `import type { ReactNode } from "react";
+export default function TenantCatalogLayout({ children, params }: { children: ReactNode; params: { shop: string } }) {
+  return (
+    <html lang="en">
+      <head><meta charSet="UTF-8" /><title>{\`Catalog \${params.shop}\`}</title></head>
+      <body>
+        <div id="tenant-catalog-layout">{\`TENANT_LAYOUT:\${params.shop}\`}</div>
+        <main>{children}</main>
+      </body>
+    </html>
+  );
+}
+`
+      );
+      write(
+        "src/tenants/[shop]/catalog/page_functions.ts",
+        `export const revalidate = 3600;
+export function getStaticPaths() { return []; }
+`
+      );
+      write(
+        "src/tenants/[shop]/catalog/page.tsx",
+        `const CATALOG_SECRETS: Record<string, string> = {
+  "taller-norte": "NORTH_KEY_991",
+  "tienda-sur": "SOUTH_KEY_772",
+};
+
+export default async function TenantCatalogPage({ params }: { params: { shop: string } }) {
+  await new Promise((r) => setTimeout(r, 25));
+  const secret = CATALOG_SECRETS[params.shop] || "UNKNOWN";
+  return <main id="catalog-page">{\`CATALOG_SECRET:\${params.shop}:\${secret}\`}</main>;
 }
 `
       );
@@ -1133,6 +1244,122 @@ await check("11: Security rejections in plugin, Server Component & Server Functi
   );
   assert.equal(sfDirectIllegal.status, 200);
   assert.deepEqual(await sfDirectIllegal.json(), { blocked: true });
+});
+
+// 12. Two-Tenant Concurrent Stampede & Cross-Tenant Isolation on Identical Public Paths (/catalog & /products)
+await check("12: Two-tenant concurrent stampede & cross-tenant isolation on /catalog and /products", async () => {
+  // 12A. Cold + warm concurrent stampede on pure ISG /catalog (inFlightGenerations active!)
+  const catalogBatch = await Promise.all(
+    Array.from({ length: 12 }, (_, i) => {
+      const isNorth = i % 2 === 0;
+      const host = isNorth ? "taller-norte.localhost:3000" : "tienda-sur.localhost:3000";
+      return getReq("/catalog", { host }).then((res) => ({ isNorth, res }));
+    })
+  );
+  for (const { isNorth, res } of catalogBatch) {
+    assert.equal(res.status, 200);
+    if (isNorth) {
+      assert.ok(res.text.includes("CATALOG_SECRET:taller-norte:NORTH_KEY_991"));
+      assert.ok(res.text.includes("TENANT_LAYOUT:taller-norte"));
+      assert.ok(!res.text.includes("tienda-sur") && !res.text.includes("SOUTH_KEY_772"));
+    } else {
+      assert.ok(res.text.includes("CATALOG_SECRET:tienda-sur:SOUTH_KEY_772"));
+      assert.ok(res.text.includes("TENANT_LAYOUT:tienda-sur"));
+      assert.ok(!res.text.includes("taller-norte") && !res.text.includes("NORTH_KEY_991"));
+    }
+  }
+  const northCatalogDisk = fs.readFileSync(
+    path.join(DIST2, "tenants/taller-norte/catalog/index.html"),
+    "utf8"
+  );
+  const southCatalogDisk = fs.readFileSync(
+    path.join(DIST2, "tenants/tienda-sur/catalog/index.html"),
+    "utf8"
+  );
+  assert.ok(northCatalogDisk.includes("NORTH_KEY_991") && !northCatalogDisk.includes("SOUTH_KEY_772"));
+  assert.ok(southCatalogDisk.includes("SOUTH_KEY_772") && !southCatalogDisk.includes("NORTH_KEY_991"));
+  assert.ok(!northCatalogDisk.includes("__DINOU_REWRITTEN__") && !southCatalogDisk.includes("__DINOU_REWRITTEN__"));
+
+  // 12B. Concurrent PPR HTML + Flight page + Flight layout + <DinouCacheSlot> on identical public /products
+  const productsBatch = await Promise.all(
+    Array.from({ length: 12 }, (_, i) => {
+      const isNorth = i % 2 === 0;
+      const slug = isNorth ? "taller-norte" : "tienda-sur";
+      const host = isNorth ? "taller-norte.localhost:3000" : "tienda-sur.localhost:3000";
+      const secret = isNorth ? "SECRET_NORTH_A" : "SECRET_SOUTH_B";
+      return Promise.all([
+        getReq("/products", { host, "x-tenant-secret": secret }),
+        getReq("/____rsc_page____/products", { host, "x-tenant-secret": secret }),
+        getReq("/____rsc_layout____/", { host, "x-dinou-target-path": "/products" }),
+        getReq(\`/____rsc_slot____/tenant-products-\${slug}?fresh=1\`, {
+          host,
+          "x-dinou-current-path": "/products",
+        }),
+      ]).then(([docRes, rscPageRes, rscLayoutRes, slotRes]) => ({
+        isNorth,
+        docRes,
+        rscPageRes,
+        rscLayoutRes,
+        slotRes,
+      }));
+    })
+  );
+  for (const { isNorth, docRes, rscPageRes, rscLayoutRes, slotRes } of productsBatch) {
+    const ownSlug = isNorth ? "taller-norte" : "tienda-sur";
+    const otherSlug = isNorth ? "tienda-sur" : "taller-norte";
+    const ownShellSecret = isNorth ? "PRIV_NORTH_441" : "PRIV_SOUTH_882";
+    const otherShellSecret = isNorth ? "PRIV_SOUTH_882" : "PRIV_NORTH_441";
+    const ownHdr = isNorth ? "SECRET_NORTH_A" : "SECRET_SOUTH_B";
+    const otherHdr = isNorth ? "SECRET_SOUTH_B" : "SECRET_NORTH_A";
+
+    assert.equal(docRes.status, 200);
+    assert.ok(docRes.text.includes(\`PROD_SHELL:\${ownSlug}:\${ownShellSecret}\`));
+    assert.ok(docRes.text.includes(\`PROD_SLOT:\${ownSlug}:\${ownShellSecret}\`));
+    assert.ok(
+      docRes.text.includes(\`PROD_HOLE:\${ownSlug}|ctx=\${ownSlug}|hdr=\${ownHdr}|pub=/products|int=/storefront/\${ownSlug}/products\`)
+    );
+    assert.ok(!docRes.text.includes(otherSlug) && !docRes.text.includes(otherShellSecret) && !docRes.text.includes(otherHdr));
+
+    assert.equal(rscPageRes.status, 200);
+    assert.equal(rscPageRes.headers.get("x-dinou-layout-key"), \`/storefront/\${ownSlug}\`);
+    assert.ok(rscPageRes.text.includes(ownShellSecret) && rscPageRes.text.includes(ownHdr));
+    assert.ok(!rscPageRes.text.includes(otherSlug) && !rscPageRes.text.includes(otherHdr));
+
+    assert.equal(rscLayoutRes.status, 200);
+    assert.ok(rscLayoutRes.text.includes(\`STOREFRONT_LAYOUT:\${ownSlug}\`));
+    assert.ok(!rscLayoutRes.text.includes(\`STOREFRONT_LAYOUT:\${otherSlug}\`));
+
+    assert.equal(slotRes.status, 200);
+    assert.ok(slotRes.text.includes(\`PROD_SLOT:\${ownSlug}:\${ownShellSecret}\`));
+    assert.ok(!slotRes.text.includes(otherSlug) && !slotRes.text.includes(otherShellSecret));
+  }
+
+  // 12C. Cross-tenant header spoofing & forged layout isolation
+  // Spoofed X-Forwarded-Host must be ignored when trustProxy: false -> renders taller-norte, never tienda-sur
+  const spoofedHostRes = await getReq("/products", {
+    host: "taller-norte.localhost:3000",
+    "x-forwarded-host": "tienda-sur.localhost:3000",
+    "x-tenant-secret": "SECRET_NORTH_A",
+  });
+  assert.equal(spoofedHostRes.status, 200);
+  assert.ok(spoofedHostRes.text.includes("PRIV_NORTH_441"));
+  assert.ok(!spoofedHostRes.text.includes("tienda-sur") && !spoofedHostRes.text.includes("PRIV_SOUTH_882"));
+
+  // Tenant A requesting Tenant B's layout with forged non-rewritten target -> 403 Forbidden
+  const crossLayoutForged = await getReq("/____rsc_layout____/storefront/tienda-sur", {
+    host: "taller-norte.localhost:3000",
+    "x-dinou-target-path": "/item/itm-1",
+  });
+  assert.equal(crossLayoutForged.status, 403);
+
+  // Tenant A requesting Tenant B's layout path with rewritten /products target -> resolves ONLY Tenant A's layout!
+  const crossLayoutRewritten = await getReq("/____rsc_layout____/storefront/tienda-sur", {
+    host: "taller-norte.localhost:3000",
+    "x-dinou-target-path": "/products",
+  });
+  assert.equal(crossLayoutRewritten.status, 200);
+  assert.ok(crossLayoutRewritten.text.includes("STOREFRONT_LAYOUT:taller-norte"));
+  assert.ok(!crossLayoutRewritten.text.includes("STOREFRONT_LAYOUT:tienda-sur"));
 });
 
 if (failures.length > 0) {
