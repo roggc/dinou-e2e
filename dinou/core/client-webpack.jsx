@@ -821,6 +821,15 @@ const normalizeCachePathname = (p) => {
   return segs.length > 0 ? "/" + segs.join("/") : "/";
 };
 
+const toAsciiHeaderPath = (p) =>
+  String(p || "/").replace(/[^\x21-\x7E]/gu, (ch) => {
+    try {
+      return encodeURIComponent(ch);
+    } catch {
+      return "";
+    }
+  });
+
 const MAX_REWRITTEN_ROUTE_ENTRIES = 50;
 // Maps normalized public browser pathname -> authoritative server layoutKey (string | null)
 const rewrittenLayoutKeys = new Map();
@@ -1226,7 +1235,9 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           }
           if (rawServerLayoutKey !== null) {
             const resolvedServerLayoutKey =
-              rawServerLayoutKey === "__NONE__" ? null : rawServerLayoutKey;
+              rawServerLayoutKey === "__NONE__"
+                ? null
+                : normalizeCachePathname(rawServerLayoutKey);
             const prevKnownLayoutKey = resolveEffectiveLayoutKey(cleanUrlPath);
             setBoundedMapEntry(rewrittenLayoutKeys, cleanUrlPath, resolvedServerLayoutKey);
             if (
@@ -1405,7 +1416,7 @@ const getLayoutPayload = (
       {
         cache: staticExport && !version ? "default" : "no-store",
         ...(!staticExport && resolvedTargetPath
-          ? { headers: { "x-dinou-target-path": resolvedTargetPath } }
+          ? { headers: { "x-dinou-target-path": toAsciiHeaderPath(resolvedTargetPath) } }
           : {}),
       },
       myLayoutNavSignal
@@ -1647,7 +1658,7 @@ const fetchSlotRSC = (slotId, options = {}) => {
   return createFromFetch(
     abortAwareFetch(slotUrl, {
       headers: {
-        "x-dinou-current-path": currentPath,
+        "x-dinou-current-path": toAsciiHeaderPath(currentPath),
       },
     }).then(
       (res) =>

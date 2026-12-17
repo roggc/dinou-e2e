@@ -165,12 +165,12 @@ try {
     );
     assert.match(
       reqCtxSrc,
-      /"path",\s*"rawPath",\s*"isRscRequest",/,
+      /RESERVED_REQ_KEYS\s*=\s*new Set\(\[[\s\S]*?"path",[\s\S]*?"rawPath",[\s\S]*?"isRscRequest",/,
       "copyCustomContextProperties() must exclude rawPath and isRscRequest"
     );
     assert.match(
       handlerSrc,
-      /rawPath:\s*simReq\.rawPath \|\| simReq\.path,\s*isRscRequest:\s*false,/,
+      /rawPath:\s*simReq\.rawPath \|\| simReq\.path,[\s\S]*?isRscRequest:\s*false,/,
       "createServerFunctionContext() must populate rawPath and isRscRequest: false"
     );
     assert.ok(

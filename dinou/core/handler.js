@@ -2677,7 +2677,7 @@ async function handleRequestInner(request, platformContext = {}, cspNonceHolder 
       );
       if (rewrittenLayoutChain.length === 0) {
         // Rewritten target has `no_layout`
-        return new Response("", {
+        return new Response(null, {
           status: 204,
           headers: {
             "X-Dinou-Rewritten": "1",
@@ -2687,7 +2687,13 @@ async function handleRequestInner(request, platformContext = {}, cspNonceHolder 
         });
       }
       const leafCleanKey = rewrittenLayoutChain[0].cleanLayoutKey;
-      pathname = wirePrefix + (leafCleanKey ? "/" + leafCleanKey : "");
+      const encodedLeafKey = leafCleanKey
+        ? leafCleanKey
+            .split("/")
+            .map((seg) => encodeURIComponent(seg))
+            .join("/")
+        : "";
+      pathname = wirePrefix + (encodedLeafKey ? "/" + encodedLeafKey : "");
     } else if (isSlotWireRequest) {
       rewrittenSlotCurrentPath = rewriteState.targetPath;
     } else if (!isServerFunctionRequest) {

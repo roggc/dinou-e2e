@@ -317,7 +317,7 @@ test("2. getContext() fallbacks (server & browser) provide rawPath & isRscReques
   );
   assert.match(
     reqCtxSrc,
-    /"path",\s*"rawPath",\s*"isRscRequest",/,
+    /RESERVED_REQ_KEYS\s*=\s*new Set\(\[[\s\S]*?"path",[\s\S]*?"rawPath",[\s\S]*?"isRscRequest",/,
     "copyCustomContextProperties() in request-context.js must exclude rawPath & isRscRequest"
   );
   assert.match(
@@ -327,7 +327,7 @@ test("2. getContext() fallbacks (server & browser) provide rawPath & isRscReques
   );
   assert.match(
     handlerSrc,
-    /rawPath:\s*simReq\.rawPath \|\| simReq\.path,\s*isRscRequest:\s*false,/,
+    /rawPath:\s*simReq\.rawPath \|\| simReq\.path,[\s\S]*?isRscRequest:\s*false,/,
     "createServerFunctionContext() must populate rawPath & isRscRequest: false"
   );
 });

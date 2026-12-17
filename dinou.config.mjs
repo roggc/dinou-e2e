@@ -284,5 +284,76 @@ export default defineConfig({
         rootContext?.res?.setHeader?.("Content-Security-Policy", csp);
       },
     },
+    {
+      name: "e2e-rewrite-router",
+      onRequest(request, context) {
+        const p = context?.req?.path || new URL(request.url).pathname;
+        if (!p.startsWith("/t-rewrite")) {
+          return;
+        }
+        if (p === "/t-rewrite/shop") {
+          const cookie = request.headers.get("cookie") || "";
+          const variant = /(?:^|;\s*)t_rw_ab=beta(?:;|$)/.test(cookie)
+            ? "beta"
+            : "alpha";
+          context.rewrite(`/t-rewrite/internal/${variant}`);
+          return;
+        }
+        if (p === "/t-rewrite/landing") {
+          context.rewrite("/t-rewrite/bare/landing");
+          return;
+        }
+        if (p === "/t-rewrite/q-merge") {
+          context.rewrite("/t-rewrite/qtarget?source=rw&sort=desc", {
+            query: "merge",
+          });
+          return;
+        }
+        if (p === "/t-rewrite/q-replace") {
+          context.rewrite("/t-rewrite/qtarget?source=rw&sort=desc", {
+            query: "replace",
+          });
+          return;
+        }
+        if (p === "/t-rewrite/q-preserve") {
+          context.rewrite("/t-rewrite/qtarget?source=rw&sort=desc", {
+            query: "preserve",
+          });
+          return;
+        }
+        if (p === "/t-rewrite/gone") {
+          context.rewrite("/t-rewrite/status-ok", { status: 410 });
+          return;
+        }
+        if (p === "/t-rewrite/sentinel") {
+          return context.rewrite("/t-rewrite/sentinel-dest");
+        }
+        if (p === "/t-rewrite/chained-guard") {
+          context.rewrite("/t-rewrite/protected");
+          return;
+        }
+      },
+    },
+    {
+      name: "e2e-rewrite-downstream",
+      onRequest(request, context) {
+        const p = context?.req?.path || new URL(request.url).pathname;
+        if (!p.startsWith("/t-rewrite/")) {
+          return;
+        }
+        if (p === "/t-rewrite/sentinel-dest" || p === "/t-rewrite/protected") {
+          context.res.setHeader("X-T-Rewrite-Downstream", "1");
+        }
+        if (p === "/t-rewrite/protected") {
+          const cookie = request.headers.get("cookie") || "";
+          if (!/(?:^|;\s*)t_rw_auth=ok(?:;|$)/.test(cookie)) {
+            return new Response("", {
+              status: 302,
+              headers: { Location: "/t-rewrite/login" },
+            });
+          }
+        }
+      },
+    },
   ],
 });

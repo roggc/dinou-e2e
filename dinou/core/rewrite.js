@@ -341,6 +341,32 @@ export function createHeadCloseInjector(snippet) {
   };
 }
 
+function encodeDecodedPathForHeader(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath) return "/";
+  if (rawPath === REWRITE_NONE_LAYOUT_TOKEN) return rawPath;
+  return rawPath
+    .split("/")
+    .map((seg) => {
+      try {
+        return encodeURIComponent(seg);
+      } catch {
+        return seg.replace(/[^\x21-\x7E]/gu, "");
+      }
+    })
+    .join("/");
+}
+
+function encodeUriPathForHeader(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath) return "/";
+  return rawPath.replace(/[^\x21-\x7E]/gu, (ch) => {
+    try {
+      return encodeURIComponent(ch);
+    } catch {
+      return "";
+    }
+  });
+}
+
 /**
  * Applies rewrite headers (`X-Dinou-Rewritten`, `X-Dinou-Layout-Key`, `X-Dinou-Cache-Mode`,
  * `Vary: Host`), optional document HTTP status override, and streaming HTML bootstrap stamping
@@ -377,7 +403,7 @@ export function applyRewriteToResponse(response, rewriteMeta, opts = {}) {
     const headerVal =
       rewriteMeta.activeLayoutKey === null
         ? REWRITE_NONE_LAYOUT_TOKEN
-        : String(rewriteMeta.activeLayoutKey);
+        : encodeDecodedPathForHeader(String(rewriteMeta.activeLayoutKey));
     headers.set("X-Dinou-Layout-Key", headerVal);
   }
 
@@ -403,14 +429,19 @@ export function applyRewriteToResponse(response, rewriteMeta, opts = {}) {
         opts.exposeRewrittenPath !== false &&
         typeof rewriteMeta.targetPath === "string"
       ) {
-        headers.set("X-Dinou-Rewritten-Path", rewriteMeta.targetPath);
+        headers.set(
+          "X-Dinou-Rewritten-Path",
+          encodeUriPathForHeader(rewriteMeta.targetPath)
+        );
       }
       if (rewriteMeta.clientCache !== "preserve") {
         headers.set("X-Dinou-Cache-Mode", "dynamic");
         headers.delete("X-Dinou-Revalidate");
       }
     }
-    return new Response(response.body, {
+    const wireBody =
+      status === 204 || status === 205 || status === 304 ? null : response.body;
+    return new Response(wireBody, {
       status: response.status,
       statusText: response.statusText,
       headers,
