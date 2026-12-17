@@ -1222,6 +1222,9 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         const isServerRewritten = res.headers.get("x-dinou-rewritten") === "1";
         const rawRewrittenTarget = res.headers.get("x-dinou-rewritten-path");
         const cleanUrlPath = normalizeCachePathname(url);
+        const isCurrentPublicRoute =
+          typeof window !== "undefined" &&
+          normalizeCachePathname(window.location.pathname) === cleanUrlPath;
         if (isServerRewritten) {
           if (typeof window !== "undefined") {
             window.__DINOU_REWRITTEN__ = true;
@@ -1241,7 +1244,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
             const prevKnownLayoutKey = resolveEffectiveLayoutKey(cleanUrlPath);
             setBoundedMapEntry(rewrittenLayoutKeys, cleanUrlPath, resolvedServerLayoutKey);
             if (
-              !isPrefetch &&
+              (!isPrefetch || isCurrentPublicRoute) &&
               resolvedServerLayoutKey !== prevKnownLayoutKey &&
               typeof notifyRewriteLayoutChange === "function"
             ) {
@@ -1254,7 +1257,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
           rewrittenTargetPaths.delete(cleanUrlPath);
           const fallbackLayoutKey = getLayoutKey(cleanUrlPath);
           if (
-            !isPrefetch &&
+            (!isPrefetch || isCurrentPublicRoute) &&
             fallbackLayoutKey !== prevKnownLayoutKey &&
             typeof notifyRewriteLayoutChange === "function"
           ) {
@@ -1455,6 +1458,28 @@ const getLayoutPayload = (
             } catch {}
             if (isCurrentLayout && redirectUrl) {
               executeRscRedirect(redirectUrl);
+            }
+            return new Promise(() => {});
+          }
+          if (
+            res.status === 204 &&
+            res.headers.get("x-dinou-layout-key") === "__NONE__"
+          ) {
+            deleteOwnLayoutCacheEntry();
+            if (resolvedTargetPath) {
+              const cleanTarget = normalizeCachePathname(resolvedTargetPath);
+              const prevKnown = resolveEffectiveLayoutKey(cleanTarget);
+              setBoundedMapEntry(rewrittenLayoutKeys, cleanTarget, null);
+              const isCurrentTarget =
+                typeof window !== "undefined" &&
+                normalizeCachePathname(window.location.pathname) === cleanTarget;
+              if (
+                (!isPrefetch || isCurrentTarget) &&
+                prevKnown !== null &&
+                typeof notifyRewriteLayoutChange === "function"
+              ) {
+                notifyRewriteLayoutChange(cleanTarget, null);
+              }
             }
             return new Promise(() => {});
           }

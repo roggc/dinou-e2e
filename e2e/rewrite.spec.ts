@@ -143,14 +143,35 @@ test.describe.serial(
       });
       expect(new URL(page.url()).pathname).toBe("/t-rewrite/shop");
 
-      // Rewritten no_layout target: soft <Link> + direct SSR
-      await page.getByTestId("trw-link-landing").click();
-      await expect(page.getByTestId("trw-bare-landing")).toHaveText(
-        "TRW_BARE_NO_LAYOUT_OK",
-        { timeout: 20000 }
+      // Rewritten no_layout target: soft <Link> (with deterministic 150ms delay on
+      // /____rsc_page*____/t-rewrite/landing so hover prefetch stays in-flight when
+      // click promotes it to the active navigation) + direct SSR
+      let delayedLandingOnce = false;
+      const landingRouteHandler = async (route: any) => {
+        if (!delayedLandingOnce) {
+          delayedLandingOnce = true;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        await route.continue();
+      };
+      await page.route(
+        "**/____rsc_page*____/t-rewrite/landing*",
+        landingRouteHandler
       );
-      await expect(page.getByTestId("trw-root-layout")).toHaveCount(0);
-      expect(new URL(page.url()).pathname).toBe("/t-rewrite/landing");
+      try {
+        await page.getByTestId("trw-link-landing").click();
+        await expect(page.getByTestId("trw-bare-landing")).toHaveText(
+          "TRW_BARE_NO_LAYOUT_OK",
+          { timeout: 20000 }
+        );
+        await expect(page.getByTestId("trw-root-layout")).toHaveCount(0);
+        expect(new URL(page.url()).pathname).toBe("/t-rewrite/landing");
+      } finally {
+        await page.unroute(
+          "**/____rsc_page*____/t-rewrite/landing*",
+          landingRouteHandler
+        );
+      }
 
       await page.goto("/t-rewrite/landing");
       await page.waitForSelector('body[data-hydrated="true"]', {

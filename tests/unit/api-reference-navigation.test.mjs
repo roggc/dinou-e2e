@@ -400,7 +400,7 @@ test("4. client.jsx & client-webpack.jsx parity, handler/get-jsx redirect guards
     );
     assert.match(
       src,
-      /const cleanUrl = String\(url \|\| "\/"\)\.split\("#"\)\[0\] \|\| "\/";[\s\S]*?getLayoutKey\(cleanUrl\)[\s\S]*?getPagePayload\(cleanUrl, true\)/,
+      /const cleanUrl = String\(url \|\| "\/"\)\.split\("#"\)\[0\] \|\| "\/";[\s\S]*?(?:resolveEffectiveLayoutKey|getLayoutKey)\(cleanUrl(?:Path)?\)[\s\S]*?getPagePayload\(cleanUrl, true\)/,
       `${rel}: __DINOU_PREFETCH__ must strip #hash before caching`
     );
     assert.match(

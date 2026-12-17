@@ -47,7 +47,7 @@ test("1. [#Z7] Client router UX parity across client.jsx, client-webpack.jsx, li
     );
     assert.match(
       src,
-      /getLayoutPayload\(lKey,\s*prefetchSearchPart,\s*0,\s*true\)/,
+      /getLayoutPayload\(lKey,\s*prefetchSearchPart,\s*0,\s*true(?:\s*,\s*cleanUrlPath)?\)/,
       `Expected ${rel} __DINOU_PREFETCH__ to isolate layout prefetches with isPrefetch=true`
     );
     assert.ok(
