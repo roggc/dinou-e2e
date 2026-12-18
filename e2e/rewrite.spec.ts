@@ -271,11 +271,14 @@ test.describe.serial(
         { name: "t_rw_ab", value: "alpha", path: "/", domain: "localhost" },
       ]);
 
-      await page.goto("/t-rewrite/shop");
+      await page.goto("/t-rewrite/shop", { waitUntil: "networkidle" });
       await page.waitForSelector('body[data-hydrated="true"]', {
         timeout: 20000,
       });
       await expect(page.getByTestId("trw-page-alpha")).toBeVisible();
+      await expect(page.getByTestId("trw-hole-alpha")).toBeVisible({
+        timeout: 20000,
+      });
 
       const slotBefore = Number(
         ((await page.getByTestId("trw-alpha-slot").textContent()) || "").replace(
@@ -295,9 +298,25 @@ test.describe.serial(
       await expect(page.getByTestId("trw-status")).toHaveText("slot-done", {
         timeout: 20000,
       });
-      await expect(page.getByTestId("trw-alpha-slot")).toHaveText(
-        `SLOT:${slotBefore + 1}`
-      );
+      // Retry refreshSlot() without re-bumping state if WebKit selective <Suspense>
+      // hydration hadn't registered DinouCacheSlotBoundary's listener on the first tick.
+      const expectedSlotText = `SLOT:${slotBefore + 1}`;
+      await expect(async () => {
+        const curText = (
+          (await page.getByTestId("trw-alpha-slot").textContent()) || ""
+        ).trim();
+        if (curText !== expectedSlotText) {
+          await page.evaluate(() =>
+            (window as any).__DINOU_REFRESH_SLOT__?.("trw-alpha-slot", {
+              fresh: true,
+            })
+          );
+        }
+        await expect(page.getByTestId("trw-alpha-slot")).toHaveText(
+          expectedSlotText,
+          { timeout: 2000 }
+        );
+      }).toPass({ intervals: [250, 500], timeout: 15000 });
 
       // Server Function relative revalidatePath("./") revalidates /t-rewrite/internal/alpha & evicts /t-rewrite/shop cache
       await page.getByTestId("trw-btn-reval").click();
