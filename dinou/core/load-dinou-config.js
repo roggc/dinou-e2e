@@ -464,6 +464,7 @@ async function loadConfigFromDisk(cwd, isDev, configFile, trackedDepsOut) {
         const buildResult = await esbuild.build({
           entryPoints: [configFile],
           outfile: tempBundledPath,
+          absWorkingDir: cwd,
           bundle: true,
           metafile: Boolean(isDev),
           format: "esm",

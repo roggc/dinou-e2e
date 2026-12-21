@@ -1138,7 +1138,6 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         if (res.headers.has("x-rsc-redirect")) {
           const redirectUrl = res.headers.get("x-rsc-redirect");
           const isCurrentTarget =
-            !isPrefetch &&
             typeof window !== "undefined" &&
             !isSuperseded() &&
             getCurrentRoute() === url.split("#")[0];
@@ -1453,12 +1452,11 @@ const getLayoutPayload = (
                 : "";
             const currentSearch =
               typeof window !== "undefined" ? window.location.search || "" : "";
-            const matchesTargetPath =
-              !resolvedTargetPath ||
-              currentPathname === normalizeCachePathname(resolvedTargetPath);
+            const matchesTargetPath = resolvedTargetPath
+              ? currentPathname === normalizeCachePathname(resolvedTargetPath)
+              : !isPrefetch;
             const matchesSearch = staticExport || currentSearch === searchPart;
             const isCurrentLayout =
-              !isPrefetch &&
               typeof window !== "undefined" &&
               !isLayoutSuperseded() &&
               resolveEffectiveLayoutKey(window.location.pathname) === layoutKey &&
@@ -1918,6 +1916,16 @@ class ErrorBoundary extends Component {
 // 3. ROUTER COMPONENT
 // ====================================================================
 
+// Kept as a child component inside <ErrorBoundary> so rejected layoutPromise /
+// no_layout pagePromise errors (e.g. HTTP 403/500/offline `isDinouNavError`)
+// are caught by ErrorBoundary instead of unmounting the document root.
+function RouterContent({ navError, layoutPromise, pagePromise }) {
+  if (navError) {
+    return pagePromise ? use(pagePromise) : null;
+  }
+  return layoutPromise ? use(layoutPromise) : use(pagePromise);
+}
+
 function Router() {
   const [route, setRoute] = useState(getCurrentRoute());
   const [isPopState, setIsPopState] = useState(false);
@@ -2161,6 +2169,7 @@ function Router() {
       // 🛡️ PREFETCH PROTECTION: If it's a local hash, do nothing
       if (isHashChangeOnly(url)) return;
       const cleanUrl = String(url || "/").split("#")[0] || "/";
+      if (typeof window !== "undefined" && cleanUrl === getCurrentRoute()) return;
       const prefetchSearchPart = cleanUrl.includes("?")
         ? "?" + cleanUrl.split("?")[1]
         : "";
@@ -2425,11 +2434,11 @@ function Router() {
         onError={isStaticExportMode() ? undefined : setNavError}
       >
         <DinouPageContext.Provider value={slotContextValue}>
-          {navError
-            ? (pagePromise ? use(pagePromise) : null)
-            : layoutPromise
-              ? use(layoutPromise)
-              : use(pagePromise)}
+          <RouterContent
+            navError={navError}
+            layoutPromise={layoutPromise}
+            pagePromise={pagePromise}
+          />
         </DinouPageContext.Provider>
       </ErrorBoundary>
     </RouterContext.Provider>

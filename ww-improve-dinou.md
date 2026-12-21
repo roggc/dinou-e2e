@@ -127,6 +127,7 @@ Enable `metafile: true` in the dev `esbuild.build(...)` call inside `loadConfigF
 const buildResult = await esbuild.build({
   entryPoints: [configFile],
   outfile: tempBundledPath,
+  absWorkingDir: cwd,
   bundle: true,
   metafile: true,
   // ...existing options
@@ -275,7 +276,7 @@ In both `dinou/core/client.jsx` and `dinou/core/client-webpack.jsx`:
 
 In both `dinou/core/client.jsx` and `dinou/core/client-webpack.jsx`:
 
-1. Inside `getLayoutPayload` (lines ~1448–1463), never execute redirects for background prefetches (`!isPrefetch`), and verify that both the current pathname and search match the requested target route before redirecting:
+1. Inside `getLayoutPayload` (lines ~1448–1479), verify that both the current pathname and search match the requested target route (requiring `resolvedTargetPath` when `isPrefetch` is true) before redirecting — **without** blindly gating on `!isPrefetch &&`, so a user click that promotes an already in-flight hover prefetch to the active navigation still executes `executeRscRedirect()` instead of hanging on `new Promise(() => {})`:
    ```js
    if (res.headers.has("x-rsc-redirect")) {
      const redirectUrl = res.headers.get("x-rsc-redirect");
@@ -285,12 +286,11 @@ In both `dinou/core/client.jsx` and `dinou/core/client-webpack.jsx`:
          : "";
      const currentSearch =
        typeof window !== "undefined" ? window.location.search || "" : "";
-     const matchesTargetPath =
-       !resolvedTargetPath ||
-       currentPathname === normalizeCachePathname(resolvedTargetPath);
+     const matchesTargetPath = resolvedTargetPath
+       ? currentPathname === normalizeCachePathname(resolvedTargetPath)
+       : !isPrefetch;
      const matchesSearch = staticExport || currentSearch === searchPart;
      const isCurrentLayout =
-       !isPrefetch &&
        typeof window !== "undefined" &&
        !isLayoutSuperseded() &&
        resolveEffectiveLayoutKey(window.location.pathname) === layoutKey &&
@@ -308,14 +308,7 @@ In both `dinou/core/client.jsx` and `dinou/core/client-webpack.jsx`:
    }
    ```
 
-2. As defense-in-depth, also add `!isPrefetch &&` to the `x-rsc-redirect` branch inside `getPagePayload` (lines ~1138–1153):
-   ```js
-   const isCurrentTarget =
-     !isPrefetch &&
-     typeof window !== "undefined" &&
-     !isSuperseded() &&
-     getCurrentRoute() === url.split("#")[0];
-   ```
+2. In `window.__DINOU_PREFETCH__`, skip prefetching when `cleanUrl === getCurrentRoute()`, and in `getPagePayload` keep `getCurrentRoute() === url.split("#")[0]` (without `!isPrefetch &&`) so hovering another route never redirects while fast hover→click promotion redirects immediately.
 
 3. Optional regression test for Dinou's test suite: render a public route `/a` and a middleware-redirected route `/b` sharing a layout, hover `<Link href="/b?foo=1">` on `/a`, wait for the prefetch response, and assert `window.location.pathname` remains `/a` until the link is actually clicked (after which clicking navigates to the redirect target).
 
@@ -378,7 +371,7 @@ Two interacting issues in Dinou 10.3.0:
 
 2. **In `dinou/core/client.jsx` (and `client-webpack.jsx`):**
    - In `getLayoutPayload` (line ~1502), also catch non-OK (`!res.ok`, including `403`/`404`) non-Flight (`!layoutContentType.includes("text/x-component")`) responses instead of passing plain text into `createFromFetch`.
-   - When `navError` triggers at the top-level `<ErrorBoundary>` outside a working layout, either request the full error document (`segment: "layout"` / wrapped in `<html><body>`) or keep the root `ErrorBoundary`'s own `<html><body>` shell instead of rendering a bare `segment: "page"` fragment directly at `document` root.
+   - Extract `function RouterContent({ navError, layoutPromise, pagePromise })` rendered **inside** `<ErrorBoundary>` so rejected `layoutPromise` (and `no_layout` `pagePromise`) `isDinouNavError` throws are caught by `ErrorBoundary` and render its full-document `<html><body>` `"Navigation Failed"` + `Retry` UI instead of escaping `Router` and blanking the document root.
 
 ### Current App-Level Workaround
 
