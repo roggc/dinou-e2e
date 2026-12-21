@@ -138,13 +138,21 @@ export function bumpCount(key: string): number {
       write(
         "src/actions.ts",
         `"use server";
-import { revalidateLayout } from "dinou/server";
+import { revalidateLayout, revalidateTag } from "dinou/server";
 import { setFlag } from "./state";
 
 export async function toggleRootExtraAndRevalidate(enabled: boolean) {
   setFlag("rootHeaderExtraSuspense", Boolean(enabled));
   await revalidateLayout("/");
   return { ok: true, enabled: Boolean(enabled) };
+}
+
+export async function dropZeroHoleLayoutAndRefreshSlot() {
+  setFlag("zhdLayoutHasHole", false);
+  setFlag("zhdSlotVer", 2);
+  await revalidateLayout("/zero-hole-drop");
+  await revalidateTag("zhd-leaf-tag");
+  return { ok: true };
 }
 `
       );
@@ -231,19 +239,30 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       write(
         "src/reval-trigger.tsx",
         `"use client";
-import { toggleRootExtraAndRevalidate } from "./actions";
+import { toggleRootExtraAndRevalidate, dropZeroHoleLayoutAndRefreshSlot } from "./actions";
 
 export function RevalTrigger() {
   return (
-    <button
-      id="reval-root-btn"
-      type="button"
-      onClick={() => {
-        void toggleRootExtraAndRevalidate(true);
-      }}
-    >
-      Revalidate Root Layout
-    </button>
+    <>
+      <button
+        id="reval-root-btn"
+        type="button"
+        onClick={() => {
+          void toggleRootExtraAndRevalidate(true);
+        }}
+      >
+        Revalidate Root Layout
+      </button>
+      <button
+        id="reval-zhd-btn"
+        type="button"
+        onClick={() => {
+          void dropZeroHoleLayoutAndRefreshSlot();
+        }}
+      >
+        Drop Zero Hole Layout
+      </button>
+    </>
   );
 }
 `
@@ -635,6 +654,77 @@ export default function CubeNoIsgLayout({
         "src/ops/[shop]/cube/no-isg/page.tsx",
         `export default function CubeNoIsgPage({ params }: { params: { shop: string } }) {
   return <div id="cube-noisg-page">NO_ISG:{params.shop}</div>;
+}
+`
+      );
+
+      // Part 6 (yy-ppr.md): PPR layout removes its LAST dynamic hole via revalidateLayout()
+      // on a 0-page-hole route, then revalidateTag() triggers revalidatePage(..., { onlyRefreshSlots: true })
+      // before any GET -> metadata.json.holes must transition cleanly to []!
+      write("src/zero-hole-drop/reset_layout", "");
+      write(
+        "src/zero-hole-drop/layout_functions.ts",
+        `export const ppr = true;
+export const revalidate = 3600;
+`
+      );
+      write(
+        "src/zero-hole-drop/layout.tsx",
+        `import { Suspense, type ReactNode } from "react";
+import { getContext } from "dinou";
+import { readState } from "../state";
+
+async function ZhdLayoutHole() {
+  await new Promise((r) => setTimeout(r, 5));
+  const ctx = getContext();
+  return <span id="zhd-layout-hole">{\`ZHD_HOLE:\${ctx?.req?.cookies?.u || "anon"}\`}</span>;
+}
+
+export default function ZeroHoleDropLayout({ children }: { children: ReactNode }) {
+  const state = readState();
+  const hasHole = state.zhdLayoutHasHole !== false;
+  return (
+    <html lang="en">
+      <head><meta charSet="UTF-8" /><title>Zero Hole Drop</title></head>
+      <body>
+        <header id="zhd-hdr">
+          {hasHole ? (
+            <Suspense fallback={<span id="fb-zhd">FB_ZHD</span>}>
+              <ZhdLayoutHole />
+            </Suspense>
+          ) : (
+            <span id="zhd-no-hole-marker">ZHD_LAYOUT_NO_HOLE</span>
+          )}
+        </header>
+        <main>{children}</main>
+      </body>
+    </html>
+  );
+}
+`
+      );
+      write(
+        "src/zero-hole-drop/page_functions.ts",
+        `export const ppr = false;
+export const revalidate = 3600;
+`
+      );
+      write(
+        "src/zero-hole-drop/page.tsx",
+        `import { DinouCacheSlot } from "dinou/server";
+import { readState } from "../state";
+
+export default function ZeroHoleDropPage() {
+  return (
+    <section id="zhd-page">
+      <DinouCacheSlot id="zhd-leaf-slot" tag="zhd-leaf-tag" revalidate={3600}>
+        {async () => {
+          const state = readState();
+          return <span id="zhd-slot-val">{\`ZHD_SLOT:\${state.zhdSlotVer || 1}\`}</span>;
+        }}
+      </DinouCacheSlot>
+    </section>
+  );
 }
 `
       );
@@ -1183,6 +1273,47 @@ await check("Part 5: Cold ISG Static/ISR Layout above Dynamic Page", async () =>
     false,
     \`[\${BUNDLER}] Layout with allowISG = false must NOT persist cold ISG artifacts\`
   );
+});
+
+// ============================================================================
+// PART 6 (yy-ppr.md): Dropping the last layout PPR hole + immediate
+// onlyRefreshSlots page splice syncs metadata.json.holes down to []
+// ============================================================================
+await check("Part 6 (yy-ppr.md): Dropping last layout hole + onlyRefreshSlots syncs metadata.holes to []", async () => {
+  const zhdDir = path.join(DIST2, "zero-hole-drop");
+  const initialMeta = JSON.parse(
+    fs.readFileSync(path.join(zhdDir, "metadata.json"), "utf8")
+  );
+  assert.ok(
+    Array.isArray(initialMeta.holes) &&
+      initialMeta.holes.length === 1 &&
+      initialMeta.holes[0].startsWith("ppr-hole-l-"),
+    \`[\${BUNDLER}] Expected 1 initial layout PPR hole on /zero-hole-drop, got \${JSON.stringify(initialMeta.holes)}\`
+  );
+
+  // Trigger layout-only revalidation dropping the last hole + immediate slot tag refresh BEFORE any GET!
+  const sfDrop = await callSf("dropZeroHoleLayoutAndRefreshSlot", [], "/zero-hole-drop");
+  assert.equal(sfDrop.status, 200);
+
+  const updatedMeta = JSON.parse(
+    fs.readFileSync(path.join(zhdDir, "metadata.json"), "utf8")
+  );
+  assert.deepEqual(
+    updatedMeta.holes,
+    [],
+    \`[\${BUNDLER}] Expected metadata.json.holes to drop cleanly to [] after last layout hole removed + onlyRefreshSlots\`
+  );
+  const updatedShellHtml = fs.readFileSync(path.join(zhdDir, "shell.html"), "utf8");
+  assert.ok(updatedShellHtml.includes("ZHD_SLOT:2"));
+  assert.ok(updatedShellHtml.includes("ZHD_LAYOUT_NO_HOLE"));
+  assert.ok(!updatedShellHtml.includes("data-ppr-hole="));
+
+  // Subsequent GET takes the 0-hole fast path cleanly
+  const resZhd = await getReq("/zero-hole-drop");
+  assert.equal(resZhd.status, 200);
+  assert.ok(resZhd.text.includes("ZHD_SLOT:2"));
+  assert.ok(resZhd.text.includes("ZHD_LAYOUT_NO_HOLE"));
+  assert.ok(!resZhd.text.includes("data-ppr-hole="));
 });
 
 if (failures.length > 0) {

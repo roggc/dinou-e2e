@@ -1,7 +1,7 @@
 # Future Enhancement Proposal: Simplifying PPR `metadata.holes` Sync in `revalidatePage()` (`onlyRefreshSlots: true`)
 
-> **Status:** Minor Cleanup / Future Enhancement (post-`10.2.1`)  
-> **Severity:** Low / Cosmetic — **harmless at runtime in `10.2.1`**  
+> **Status:** Implemented & Verified (`dinou@10.3.1` — Esbuild, Rollup & Webpack)  
+> **Severity:** Low / Optimization — keeps `metadata.json.holes` 1-to-1 with `shell.html`  
 > **Scope:** `dinou/core/cache-revalidate.js` (`revalidatePage()`)  
 > **Related Work:** Segment-scoped PPR hole IDs and layout-only revalidation sync (`ww-dinou-ppr.md`, introduced in `dinou@10.2.1`)
 
