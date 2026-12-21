@@ -1138,6 +1138,7 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         if (res.headers.has("x-rsc-redirect")) {
           const redirectUrl = res.headers.get("x-rsc-redirect");
           const isCurrentTarget =
+            !isPrefetch &&
             typeof window !== "undefined" &&
             !isSuperseded() &&
             getCurrentRoute() === url.split("#")[0];
@@ -1172,7 +1173,6 @@ const getPagePayload = (route, isPrefetch = false, version = 0) => {
         const contentType = (res.headers.get("content-type") || "").toLowerCase();
         if (
           !res.ok &&
-          res.status >= 500 &&
           !contentType.includes("text/x-component") &&
           res.headers.get("x-dinou-has-error") !== "true"
         ) {
@@ -1447,10 +1447,23 @@ const getLayoutPayload = (
           }
           if (res.headers.has("x-rsc-redirect")) {
             const redirectUrl = res.headers.get("x-rsc-redirect");
+            const currentPathname =
+              typeof window !== "undefined"
+                ? normalizeCachePathname(window.location.pathname)
+                : "";
+            const currentSearch =
+              typeof window !== "undefined" ? window.location.search || "" : "";
+            const matchesTargetPath =
+              !resolvedTargetPath ||
+              currentPathname === normalizeCachePathname(resolvedTargetPath);
+            const matchesSearch = staticExport || currentSearch === searchPart;
             const isCurrentLayout =
+              !isPrefetch &&
               typeof window !== "undefined" &&
               !isLayoutSuperseded() &&
-              resolveEffectiveLayoutKey(window.location.pathname) === layoutKey;
+              resolveEffectiveLayoutKey(window.location.pathname) === layoutKey &&
+              matchesTargetPath &&
+              matchesSearch;
             untrackActiveLayoutNavEntry();
             layoutCache.delete(cacheKey);
             try {
@@ -1499,7 +1512,6 @@ const getLayoutPayload = (
           const layoutContentType = (res.headers.get("content-type") || "").toLowerCase();
           if (
             !res.ok &&
-            res.status >= 500 &&
             !layoutContentType.includes("text/x-component") &&
             res.headers.get("x-dinou-has-error") !== "true"
           ) {
@@ -2197,10 +2209,14 @@ function Router() {
       // 🛡️ FIX: If the event was already processed (preventDefault called by Link), we ignore it.
       if (e.defaultPrevented) return;
       const anchor = e.target.closest("a");
+      const relTokens = (anchor?.getAttribute("rel") || "").toLowerCase().split(/\s+/);
       if (
         !anchor ||
         (anchor.target && anchor.target !== "_self") ||
         anchor.hasAttribute("download") ||
+        anchor.hasAttribute("data-dinou-reload") ||
+        anchor.hasAttribute("data-no-spa") ||
+        relTokens.includes("external") ||
         e.button !== 0 ||
         e.metaKey ||
         e.ctrlKey ||
