@@ -144,11 +144,18 @@ try {
       path.join(DINOU_ROOT, "core", "build-static-pages.js"),
       "utf8"
     );
-    const hasLocalLayoutMatches =
+    const legacyHasLocalLayoutMatches =
       buildStaticSrc.match(/if \(\(isLocalPage \|\| hasLocalLayout\) && !\(await isDynamicRoute\(revalidate\)\)\)/g) || [];
+    const helperHasLocalLayout =
+      /async function resolveDynamicSegmentExpansion\([\s\S]*?hasLocalLayout[\s\S]*?canExpandForLayout/.test(
+        buildStaticSrc
+      );
+    const helperCallMatches =
+      buildStaticSrc.match(/await resolveDynamicSegmentExpansion\(/g) || [];
     assert.ok(
-      hasLocalLayoutMatches.length >= 4,
-      `Expected all 4 dynamic bracket branches in build-static-pages.js to check hasLocalLayout, found ${hasLocalLayoutMatches.length}`
+      legacyHasLocalLayoutMatches.length >= 4 ||
+        (helperHasLocalLayout && helperCallMatches.length >= 4),
+      `Expected all 4 dynamic bracket branches in build-static-pages.js to check hasLocalLayout (found legacy=${legacyHasLocalLayoutMatches.length}, helper=${helperHasLocalLayout}, calls=${helperCallMatches.length})`
     );
   }
   console.log("   ✅ Section 1 passed!");
