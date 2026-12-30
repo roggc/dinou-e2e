@@ -261,5 +261,380 @@ test.describe(
 
       guards.assertClean("opt-locale-static-layout-dynamic-index");
     });
+
+    test("3. Deferred static-bridge folders (dynamicStructure.length > 0): passthrough local page without getStaticPaths & intermediate layout_functions.getStaticPaths", async ({
+      page,
+    }) => {
+      const guards = attachStrictGuards(page);
+      const dist2Root = path.resolve(process.cwd(), ".dinou/dist2");
+
+      if (isProd && !isCloudflare && !isCompiled && fs.existsSync(dist2Root)) {
+        for (const expectedRel of [
+          "t-layout-static-paths/bridge-pass/acme/dashboard/settings/index.html",
+          "t-layout-static-paths/bridge-pass/globex/dashboard/settings/index.html",
+          "t-layout-static-paths/bridge-layout/acme/dashboard/settings/index.html",
+          "t-layout-static-paths/bridge-layout/beta/dashboard/settings/index.html",
+          "t-layout-static-paths/bridge-layout/acme/dashboard/layout.rsc",
+          "t-layout-static-paths/bridge-layout/beta/dashboard/layout.rsc",
+        ]) {
+          expect(
+            fs.existsSync(path.join(dist2Root, expectedRel)),
+            `Expected deferred bridge artifact: .dinou/dist2/${expectedRel}`
+          ).toBe(true);
+        }
+
+        for (const forbiddenRel of [
+          "t-layout-static-paths/bridge-pass/acme/dashboard/index.html",
+          "t-layout-static-paths/bridge-layout/acme/dashboard/index.html",
+          "t-layout-static-paths/bridge-layout/beta/dashboard/index.html",
+        ]) {
+          expect(
+            fs.existsSync(path.join(dist2Root, forbiddenRel)),
+            `Must NOT pre-render: .dinou/dist2/${forbiddenRel}`
+          ).toBe(false);
+        }
+      }
+
+      // 3A. Passthrough: /bridge-pass/acme/dashboard/settings renders static & stays frozen in prod
+      await page.goto("/t-layout-static-paths/bridge-pass/acme/dashboard/settings");
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        timeout: 20000,
+      });
+      await expect(page.getByTestId("lsp-bp-settings")).toContainText(
+        "LSP_BP_SETTINGS:acme:seq:"
+      );
+      const bpSeq1 = await page
+        .getByTestId("lsp-bp-settings")
+        .getAttribute("data-bp-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        timeout: 20000,
+      });
+      const bpSeq2 = await page
+        .getByTestId("lsp-bp-settings")
+        .getAttribute("data-bp-seq");
+      if (isProd) {
+        expect(bpSeq2).toBe(bpSeq1);
+      }
+
+      // 3B. Intermediate layout_functions.getStaticPaths: settings frozen, dashboard index dynamic
+      await page.goto("/t-layout-static-paths/bridge-layout/acme/dashboard/settings");
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        timeout: 20000,
+      });
+      await expect(page.getByTestId("lsp-bl-layout")).toHaveAttribute(
+        "data-tenant",
+        "acme"
+      );
+      await expect(page.getByTestId("lsp-bl-settings")).toContainText(
+        "LSP_BL_SETTINGS:acme:seq:"
+      );
+      const blLayout1 = await page
+        .getByTestId("lsp-bl-layout")
+        .getAttribute("data-bl-layout-seq");
+      const blSet1 = await page
+        .getByTestId("lsp-bl-settings")
+        .getAttribute("data-bl-settings-seq");
+
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        timeout: 20000,
+      });
+      const blLayout2 = await page
+        .getByTestId("lsp-bl-layout")
+        .getAttribute("data-bl-layout-seq");
+      const blSet2 = await page
+        .getByTestId("lsp-bl-settings")
+        .getAttribute("data-bl-settings-seq");
+      if (isProd) {
+        expect(blLayout2).toBe(blLayout1);
+        expect(blSet2).toBe(blSet1);
+      }
+
+      await page.goto("/t-layout-static-paths/bridge-layout/acme/dashboard");
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        timeout: 20000,
+      });
+      const blIdx1 = await page
+        .getByTestId("lsp-bl-index")
+        .getAttribute("data-bl-index-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', {
+        timeout: 20000,
+      });
+      const blIdx2 = await page
+        .getByTestId("lsp-bl-index")
+        .getAttribute("data-bl-index-seq");
+      const blIdxLayout = await page
+        .getByTestId("lsp-bl-layout")
+        .getAttribute("data-bl-layout-seq");
+      expect(blIdx2).not.toBe(blIdx1);
+      if (isProd) {
+        expect(blIdxLayout).toBe(blLayout1);
+      }
+
+      guards.assertClean("deferred-static-bridge");
+    });
+
+    test("4. Asymmetric revalidate(params) in layout_functions ('en' static, 'es' dynamic=0) + dynamic index + static faq (2x2 matrix)", async ({
+      page,
+    }) => {
+      const guards = attachStrictGuards(page);
+      const dist2Root = path.resolve(process.cwd(), ".dinou/dist2");
+
+      if (isProd && !isCloudflare && !isCompiled && fs.existsSync(dist2Root)) {
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/asym/en/faq/index.html")
+          )
+        ).toBe(true);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/asym/en/layout.rsc")
+          )
+        ).toBe(true);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/asym/es/faq/page.rsc")
+          )
+        ).toBe(true);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/asym/es/faq/index.html")
+          )
+        ).toBe(false);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/asym/es/layout.rsc")
+          )
+        ).toBe(false);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/asym/en/index.html")
+          )
+        ).toBe(false);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/asym/es/index.html")
+          )
+        ).toBe(false);
+      }
+
+      // Q1: /asym/en/faq -> frozen layout + frozen faq in prod
+      await page.goto("/t-layout-static-paths/asym/en/faq");
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const enFaqL1 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const enFaqP1 = await page
+        .getByTestId("lsp-asym-faq")
+        .getAttribute("data-asym-faq-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const enFaqL2 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const enFaqP2 = await page
+        .getByTestId("lsp-asym-faq")
+        .getAttribute("data-asym-faq-seq");
+      if (isProd) {
+        expect(enFaqL2).toBe(enFaqL1);
+        expect(enFaqP2).toBe(enFaqP1);
+      }
+
+      // Q2: /asym/es/faq -> dynamic layout (increments) + frozen isolated page.rsc in prod
+      await page.goto("/t-layout-static-paths/asym/es/faq");
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const esFaqL1 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const esFaqP1 = await page
+        .getByTestId("lsp-asym-faq")
+        .getAttribute("data-asym-faq-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const esFaqL2 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const esFaqP2 = await page
+        .getByTestId("lsp-asym-faq")
+        .getAttribute("data-asym-faq-seq");
+      expect(esFaqL2).not.toBe(esFaqL1);
+      if (isProd) {
+        expect(esFaqP2).toBe(esFaqP1);
+      }
+
+      // Q3: /asym/en -> frozen layout + dynamic index
+      await page.goto("/t-layout-static-paths/asym/en");
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const enIdxL1 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const enIdxP1 = await page
+        .getByTestId("lsp-asym-index")
+        .getAttribute("data-asym-index-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const enIdxL2 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const enIdxP2 = await page
+        .getByTestId("lsp-asym-index")
+        .getAttribute("data-asym-index-seq");
+      expect(enIdxP2).not.toBe(enIdxP1);
+      if (isProd) {
+        expect(enIdxL1).toBe(enFaqL1);
+        expect(enIdxL2).toBe(enFaqL1);
+      }
+
+      // Q4: /asym/es -> dynamic layout + dynamic index
+      await page.goto("/t-layout-static-paths/asym/es");
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const esIdxL1 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const esIdxP1 = await page
+        .getByTestId("lsp-asym-index")
+        .getAttribute("data-asym-index-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const esIdxL2 = await page
+        .getByTestId("lsp-asym-layout")
+        .getAttribute("data-asym-layout-seq");
+      const esIdxP2 = await page
+        .getByTestId("lsp-asym-index")
+        .getAttribute("data-asym-index-seq");
+      expect(esIdxL2).not.toBe(esIdxL1);
+      expect(esIdxP2).not.toBe(esIdxP1);
+
+      guards.assertClean("asymmetric-revalidate-params-2x2");
+    });
+
+    test("5. SSG res.redirect() in getLayoutProps, @guard slot & getProps: never freezes redirect HTML, preserves isolated page.rsc & redirects SSR + SPA cleanly", async ({
+      page,
+      context,
+      request,
+    }) => {
+      const guards = attachStrictGuards(page);
+      const dist2Root = path.resolve(process.cwd(), ".dinou/dist2");
+
+      if (isProd && !isCloudflare && !isCompiled && fs.existsSync(dist2Root)) {
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/redir-layout/index.html")
+          )
+        ).toBe(false);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/redir-layout/page.rsc")
+          )
+        ).toBe(true);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/redir-slot/index.html")
+          )
+        ).toBe(false);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/redir-slot/page.rsc")
+          )
+        ).toBe(true);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/redir-static/index.html")
+          )
+        ).toBe(false);
+        expect(
+          fs.existsSync(
+            path.join(dist2Root, "t-layout-static-paths/redir-static/page.rsc")
+          )
+        ).toBe(false);
+      }
+
+      // 5A. Direct HTTP 302 wire verification (unauthenticated)
+      for (const routePath of [
+        "/t-layout-static-paths/redir-layout",
+        "/t-layout-static-paths/redir-slot",
+        "/t-layout-static-paths/redir-static",
+      ]) {
+        const res = await request.get(routePath, { maxRedirects: 0 });
+        expect(res.status(), `${routePath} must redirect 302`).toBe(302);
+        expect(res.headers()["location"]).toBe(
+          "/t-layout-static-paths/redir-target"
+        );
+      }
+
+      // 5B. Unauthenticated SPA soft-nav redirects from hub -> redir-target
+      for (const linkTestId of [
+        "lsp-link-redir-layout",
+        "lsp-link-redir-slot",
+        "lsp-link-redir-static",
+      ]) {
+        await page.goto("/t-layout-static-paths/redir-hub");
+        await page.waitForSelector('body[data-hydrated="true"]', {
+          timeout: 20000,
+        });
+        await page.getByTestId(linkTestId).click();
+        await expect(page).toHaveURL(/\/t-layout-static-paths\/redir-target$/, {
+          timeout: 15000,
+        });
+        await expect(page.getByTestId("lsp-redir-target")).toHaveText(
+          "LSP_REDIR_TARGET_OK"
+        );
+      }
+
+      // 5C. Authenticated cookie allows through & reuses frozen isolated page.rsc in prod
+      await context.addCookies([
+        {
+          name: "lsp_rl_auth",
+          value: "ok",
+          path: "/",
+          domain: "localhost",
+        },
+        {
+          name: "lsp_rs_auth",
+          value: "ok",
+          path: "/",
+          domain: "localhost",
+        },
+      ]);
+
+      await page.goto("/t-layout-static-paths/redir-layout");
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      await expect(page.getByTestId("lsp-rl-layout")).toHaveAttribute(
+        "data-rl-user",
+        "authed-layout-user"
+      );
+      const rlSeq1 = await page
+        .getByTestId("lsp-rl-page")
+        .getAttribute("data-rl-page-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const rlSeq2 = await page
+        .getByTestId("lsp-rl-page")
+        .getAttribute("data-rl-page-seq");
+      if (isProd) {
+        expect(rlSeq2).toBe(rlSeq1);
+      }
+
+      await page.goto("/t-layout-static-paths/redir-slot");
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      await expect(page.getByTestId("lsp-rs-guard")).toHaveText(
+        "LSP_RS_GUARD_OK"
+      );
+      const rsSeq1 = await page
+        .getByTestId("lsp-rs-page")
+        .getAttribute("data-rs-page-seq");
+      await page.reload();
+      await page.waitForSelector('body[data-hydrated="true"]', { timeout: 20000 });
+      const rsSeq2 = await page
+        .getByTestId("lsp-rs-page")
+        .getAttribute("data-rs-page-seq");
+      if (isProd) {
+        expect(rsSeq2).toBe(rsSeq1);
+      }
+
+      guards.assertClean("ssg-redirects-getLayoutProps-slot-getProps");
+    });
   }
 );

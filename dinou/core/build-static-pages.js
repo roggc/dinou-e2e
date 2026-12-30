@@ -840,22 +840,30 @@ async function buildStaticPages(onProgress = null) {
               undefined,
               segments.length,
             );
-            let revalidate;
-            let getStaticPaths;
-            if (pageFunctionsPath) {
-              const module = await importModule(pageFunctionsPath);
-              const defMod = module.default?.default ? module.default.default : module.default;
-              getStaticPaths = module.getStaticPaths || defMod?.getStaticPaths;
-              revalidate = module.revalidate ?? defMod?.revalidate;
-            }
-            const isLocalPage =
-              pagePath && path.dirname(pagePath) === dynamicPath;
-            if (isLocalPage && !(await isDynamicRoute(revalidate, getStaticPaths ? undefined : params))) {
+            const [layoutPath] = getFilePathAndDynamicParams(
+              segments,
+              {},
+              dynamicPath,
+              "layout",
+              true,
+              true,
+              undefined,
+              segments.length,
+            );
+            const { sources } = await resolveDynamicSegmentExpansion(
+              dynamicPath,
+              pagePath,
+              pageFunctionsPath,
+              layoutPath,
+            );
+            if (sources.length > 0) {
               try {
-                if (getStaticPaths) {
+                const seenSegmentKeys = new Set();
+                for (const { getStaticPaths, layoutOnly } of sources) {
                   const paths = await (typeof getStaticPaths === "function"
                     ? getStaticPaths()
                     : getStaticPaths);
+                  if (!Array.isArray(paths)) continue;
                   for (const pathItem of paths) {
                     const currentStructure = dynamicStructure;
                     const dynamicKeys = currentStructure.filter((k) => typeof k === "string");
@@ -900,6 +908,10 @@ async function buildStaticPages(onProgress = null) {
                       .filter((s) => s !== undefined && s !== null && s !== "")
                       .map((s) => String(s));
 
+                    const segKey = validSegmentsToAdd.join("\0");
+                    if (seenSegmentKeys.has(segKey)) continue;
+                    seenSegmentKeys.add(segKey);
+
                     const paramsToAdd = isObject
                       ? pathItem
                       : targetParamName
@@ -911,12 +923,14 @@ async function buildStaticPages(onProgress = null) {
                         dynamicPath,
                         [...segments, ...validSegmentsToAdd, entry.name],
                         { ...params, ...paramsToAdd },
+                        [],
+                        layoutOnly,
                       )),
                     );
                   }
                 }
               } catch (err) {
-                console.error(`Error loading ${pagePath}:`, err);
+                console.error(`Error loading ${pagePath || layoutPath}:`, err);
               }
             } else {
               pages.push(

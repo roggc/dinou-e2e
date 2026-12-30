@@ -92,7 +92,7 @@ function writeDinouShim(tmpApp) {
   );
 }
 
-test("1. build-static-pages.js uses unified resolveDynamicSegmentExpansion across all 4 dynamic segment branches", () => {
+test("1. build-static-pages.js uses unified resolveDynamicSegmentExpansion across all 4 dynamic branches + deferred static-bridge branch", () => {
   const src = fs.readFileSync(
     path.join(DINOU_ROOT, "core", "build-static-pages.js"),
     "utf8"
@@ -105,8 +105,8 @@ test("1. build-static-pages.js uses unified resolveDynamicSegmentExpansion acros
   const callSites = src.match(/await resolveDynamicSegmentExpansion\(/g) || [];
   assert.equal(
     callSites.length,
-    4,
-    `Expected resolveDynamicSegmentExpansion to be used in all 4 dynamic segment branches, found ${callSites.length}`
+    5,
+    `Expected resolveDynamicSegmentExpansion in all 4 dynamic branches + deferred static-bridge branch, found ${callSites.length}`
   );
 });
 
@@ -434,6 +434,218 @@ export default function GrpLayout({ children, params }: { children: ReactNode; p
 `
     );
 
+    // -------------------------------------------------------------------------
+    // Case 6A (Point 1A): Deferred static-bridge passthrough — intermediate static
+    //   folder `dashboard/` has local `page.tsx` WITHOUT `getStaticPaths`, while child
+    //   `dashboard/settings/page_functions.ts` DOES export `getStaticPaths`.
+    // -------------------------------------------------------------------------
+    write(
+      "src/bridge-pass/[tenant]/dashboard/page.tsx",
+      `export default function BridgePassDash({ params }: { params: { tenant: string } }) {
+  return <main>{\`BRIDGE_PASS_DASH:\${params.tenant}\`}</main>;
+}
+`
+    );
+    write(
+      "src/bridge-pass/[tenant]/dashboard/settings/page_functions.ts",
+      `export const revalidate = false;
+export const getStaticPaths = () => [{ tenant: "acme" }, { tenant: "globex" }];
+`
+    );
+    write(
+      "src/bridge-pass/[tenant]/dashboard/settings/page.tsx",
+      `export default function BridgePassSettings({ params }: { params: { tenant: string } }) {
+  return <main>{\`BRIDGE_PASS_SETTINGS:\${params.tenant}\`}</main>;
+}
+`
+    );
+
+    // -------------------------------------------------------------------------
+    // Case 6B (Point 1B): Deferred static-bridge layout expansion — intermediate static
+    //   folder `dashboard/` has static `layout_functions.ts` with `getStaticPaths` +
+    //   dynamic `dashboard/page_functions.ts` (`revalidate = 0`) + static `settings/page.tsx`.
+    // -------------------------------------------------------------------------
+    write(
+      "src/bridge-layout/[tenant]/dashboard/layout_functions.ts",
+      `export const revalidate = false;
+export const getStaticPaths = () => [{ tenant: "acme" }, { tenant: "beta" }];
+`
+    );
+    write(
+      "src/bridge-layout/[tenant]/dashboard/layout.tsx",
+      `import type { ReactNode } from "react";
+const L_KEY = Symbol.for("dinou.test.bridgelayout.seq");
+export default function BridgeDashLayout({ children, params }: { children: ReactNode; params: { tenant: string } }) {
+  const g = globalThis as Record<PropertyKey, number>;
+  const seq = (g[L_KEY] = (g[L_KEY] || 0) + 1);
+  return <section data-bridge-layout={params.tenant} data-bridge-layout-seq={String(seq)}>{children}</section>;
+}
+`
+    );
+    write("src/bridge-layout/[tenant]/dashboard/page_functions.ts", `export const revalidate = 0;\n`);
+    write(
+      "src/bridge-layout/[tenant]/dashboard/page.tsx",
+      `const P_KEY = Symbol.for("dinou.test.bridgelayout.page.seq");
+export default function BridgeDashIndex({ params }: { params: { tenant: string } }) {
+  const g = globalThis as Record<PropertyKey, number>;
+  const seq = (g[P_KEY] = (g[P_KEY] || 0) + 1);
+  return <main>{\`BRIDGE_DASH_IDX:\${params.tenant}:seq:\${seq}\`}</main>;
+}
+`
+    );
+    write(
+      "src/bridge-layout/[tenant]/dashboard/settings/page.tsx",
+      `const S_KEY = Symbol.for("dinou.test.bridgelayout.settings.seq");
+export default function BridgeDashSettings({ params }: { params: { tenant: string } }) {
+  const g = globalThis as Record<PropertyKey, number>;
+  const seq = (g[S_KEY] = (g[S_KEY] || 0) + 1);
+  return <main>{\`BRIDGE_DASH_SETTINGS:\${params.tenant}:seq:\${seq}\`}</main>;
+}
+`
+    );
+
+    // -------------------------------------------------------------------------
+    // Case 7 (Point 2): Asymmetric `revalidate(params)` in `layout_functions.ts`
+    //   ("en" static, "es" dynamic = 0) + dynamic index (`revalidate = 0`) + static `faq/page.tsx`.
+    //   Verifies all 4 quadrants:
+    //     - /asym/en/faq: frozen layout + frozen faq (index.html + page.rsc + layout.rsc)
+    //     - /asym/es/faq: dynamic layout + frozen isolated page.rsc (no index.html, no layout.rsc)
+    //     - /asym/en:     frozen layout + dynamic index
+    //     - /asym/es:     dynamic layout + dynamic index
+    // -------------------------------------------------------------------------
+    write(
+      "src/asym/[lang]/layout_functions.ts",
+      `export const getStaticPaths = () => ["en", "es"];
+export function revalidate(params?: { lang?: string }) {
+  return params?.lang === "es" ? 0 : false;
+}
+`
+    );
+    write(
+      "src/asym/[lang]/layout.tsx",
+      `import type { ReactNode } from "react";
+const L_KEY = Symbol.for("dinou.test.asym.layout.seq");
+export default function AsymLangLayout({ children, params }: { children: ReactNode; params: { lang: string } }) {
+  const g = globalThis as Record<PropertyKey, Record<string, number>>;
+  const map = (g[L_KEY] = g[L_KEY] || {});
+  const seq = (map[params.lang] = (map[params.lang] || 0) + 1);
+  return <section data-asym-layout={params.lang} data-asym-layout-seq={String(seq)}>{children}</section>;
+}
+`
+    );
+    write("src/asym/[lang]/page_functions.ts", `export const revalidate = 0;\n`);
+    write(
+      "src/asym/[lang]/page.tsx",
+      `const P_KEY = Symbol.for("dinou.test.asym.index.seq");
+export default function AsymIndex({ params }: { params: { lang: string } }) {
+  const g = globalThis as Record<PropertyKey, Record<string, number>>;
+  const map = (g[P_KEY] = g[P_KEY] || {});
+  const seq = (map[params.lang] = (map[params.lang] || 0) + 1);
+  return <main>{\`ASYM_IDX:\${params.lang}:seq:\${seq}\`}</main>;
+}
+`
+    );
+    write(
+      "src/asym/[lang]/faq/page.tsx",
+      `const F_KEY = Symbol.for("dinou.test.asym.faq.seq");
+export default function AsymFaq({ params }: { params: { lang: string } }) {
+  const g = globalThis as Record<PropertyKey, Record<string, number>>;
+  const map = (g[F_KEY] = g[F_KEY] || {});
+  const seq = (map[params.lang] = (map[params.lang] || 0) + 1);
+  return <main>{\`ASYM_FAQ:\${params.lang}:seq:\${seq}\`}</main>;
+}
+`
+    );
+
+    // -------------------------------------------------------------------------
+    // Case 8 (Point 3): SSG `res.redirect()` in getLayoutProps, @slot & getProps
+    // -------------------------------------------------------------------------
+    write(
+      "src/redir-target/page.tsx",
+      `export default function RedirTarget() { return <main data-redir-target="true">REDIR_TARGET_OK</main>; }\n`
+    );
+
+    // 8A: Cookie-gated redirect inside getLayoutProps wrapping a STATIC page
+    write(
+      "src/redir-layout/layout_functions.ts",
+      `import { getContext } from "dinou";
+export function getProps() {
+  const ctx = getContext();
+  if (ctx?.req?.cookies?.rl_auth !== "ok") {
+    ctx?.res?.redirect("/redir-target");
+    return {};
+  }
+  return { user: "authed-layout-user" };
+}
+`
+    );
+    write(
+      "src/redir-layout/layout.tsx",
+      `import type { ReactNode } from "react";
+export default function RedirGuardLayout({ children, user }: { children: ReactNode; user?: string }) {
+  return <section data-rl-user={user || "none"}>{children}</section>;
+}
+`
+    );
+    write(
+      "src/redir-layout/page.tsx",
+      `const P_KEY = Symbol.for("dinou.test.redirlayout.page.seq");
+export default function RedirLayoutStaticPage() {
+  const g = globalThis as Record<PropertyKey, number>;
+  const seq = (g[P_KEY] = (g[P_KEY] || 0) + 1);
+  return <main>{\`REDIR_LAYOUT_PAGE:seq:\${seq}\`}</main>;
+}
+`
+    );
+
+    // 8B: Cookie-gated redirect inside a @guard slot wrapping a STATIC page
+    write(
+      "src/redir-slot/layout.tsx",
+      `import type { ReactNode } from "react";
+export default function RedirSlotLayout({ children, guard }: { children: ReactNode; guard: ReactNode }) {
+  return <section data-rs-layout="true">{guard}{children}</section>;
+}
+`
+    );
+    write(
+      "src/redir-slot/@guard/page.tsx",
+      `import { getContext } from "dinou";
+export default function GuardSlot() {
+  const ctx = getContext();
+  if (ctx?.req?.cookies?.rs_auth !== "ok") {
+    ctx?.res?.redirect("/redir-target");
+    return null;
+  }
+  return <aside data-rs-guard="ok">GUARD_SLOT_OK</aside>;
+}
+`
+    );
+    write(
+      "src/redir-slot/page.tsx",
+      `const P_KEY = Symbol.for("dinou.test.redirslot.page.seq");
+export default function RedirSlotStaticPage() {
+  const g = globalThis as Record<PropertyKey, number>;
+  const seq = (g[P_KEY] = (g[P_KEY] || 0) + 1);
+  return <main>{\`REDIR_SLOT_PAGE:seq:\${seq}\`}</main>;
+}
+`
+    );
+
+    // 8C: Unconditional redirect inside page_functions.getProps (no dynamic cookie read)
+    write(
+      "src/redir-static/page_functions.ts",
+      `import { getContext } from "dinou";
+export function getProps() {
+  getContext()?.res?.redirect("/redir-target");
+  return {};
+}
+`
+    );
+    write(
+      "src/redir-static/page.tsx",
+      `export default function RedirStaticPage() { return <main>SHOULD_REDIRECT</main>; }\n`
+    );
+
     const buildRes = spawnSync(process.execPath, [CLI_PATH, "build:node:esbuild"], {
       cwd: tmpApp,
       encoding: "utf8",
@@ -507,6 +719,38 @@ export default function GrpLayout({ children, params }: { children: ReactNode; p
     assert.equal(existsDist2("grp/en/faq/index.html"), true);
     assert.equal(existsDist2("grp/es/faq/index.html"), true);
 
+    // Case 6A (Point 1A - deferred static-bridge passthrough):
+    // dashboard/page.tsx (no getStaticPaths) does NOT block dashboard/settings/page_functions.ts
+    assert.equal(existsDist2("bridge-pass/acme/dashboard/settings/index.html"), true, "Expected /bridge-pass/acme/dashboard/settings pre-rendered");
+    assert.equal(existsDist2("bridge-pass/globex/dashboard/settings/index.html"), true, "Expected /bridge-pass/globex/dashboard/settings pre-rendered");
+    assert.equal(existsDist2("bridge-pass/acme/dashboard/index.html"), false, "Dashboard without getStaticPaths must NOT be pre-rendered");
+
+    // Case 6B (Point 1B - deferred static-bridge layout_functions.getStaticPaths + dynamic dashboard index):
+    assert.equal(existsDist2("bridge-layout/acme/dashboard/settings/index.html"), true, "Expected /bridge-layout/acme/dashboard/settings pre-rendered");
+    assert.equal(existsDist2("bridge-layout/beta/dashboard/settings/index.html"), true, "Expected /bridge-layout/beta/dashboard/settings pre-rendered");
+    assert.equal(existsDist2("bridge-layout/acme/dashboard/layout.rsc"), true, "Expected /bridge-layout/acme/dashboard layout pre-rendered");
+    assert.equal(existsDist2("bridge-layout/beta/dashboard/layout.rsc"), true, "Expected /bridge-layout/beta/dashboard layout pre-rendered");
+    assert.equal(existsDist2("bridge-layout/acme/dashboard/index.html"), false, "Dynamic /bridge-layout/acme/dashboard index must NOT be pre-rendered");
+    assert.equal(existsDist2("bridge-layout/beta/dashboard/index.html"), false, "Dynamic /bridge-layout/beta/dashboard index must NOT be pre-rendered");
+
+    // Case 7 (Point 2 - asymmetric revalidate(params) in layout_functions):
+    assert.equal(existsDist2("asym/en/faq/index.html"), true, "Static layout en -> full /asym/en/faq/index.html pre-rendered");
+    assert.equal(existsDist2("asym/en/faq/page.rsc"), true, "Static layout en -> /asym/en/faq/page.rsc pre-rendered");
+    assert.equal(existsDist2("asym/en/layout.rsc"), true, "Static layout en -> /asym/en/layout.rsc pre-rendered");
+    assert.equal(existsDist2("asym/en/index.html"), false, "Dynamic /asym/en index must NOT be pre-rendered");
+    assert.equal(existsDist2("asym/es/layout.rsc"), false, "Dynamic layout es -> /asym/es/layout.rsc must NOT be pre-rendered");
+    assert.equal(existsDist2("asym/es/faq/index.html"), false, "Dynamic layout es -> full /asym/es/faq/index.html must NOT be frozen");
+    assert.equal(existsDist2("asym/es/faq/page.rsc"), true, "Dynamic layout es -> isolated /asym/es/faq/page.rsc MUST be pre-rendered via Phase A");
+    assert.equal(existsDist2("asym/es/index.html"), false, "Dynamic /asym/es index must NOT be pre-rendered");
+
+    // Case 8 (Point 3 - SSG redirects in getLayoutProps, @slot & getProps):
+    assert.equal(existsDist2("redir-layout/index.html"), false, "Cookie-gated getLayoutProps redirect must NOT freeze index.html");
+    assert.equal(existsDist2("redir-layout/page.rsc"), true, "Static page under cookie-gated layout MUST pre-render isolated page.rsc");
+    assert.equal(existsDist2("redir-slot/index.html"), false, "Cookie-gated @guard slot redirect must NOT freeze index.html");
+    assert.equal(existsDist2("redir-slot/page.rsc"), true, "Static page under cookie-gated @guard slot MUST pre-render isolated page.rsc");
+    assert.equal(existsDist2("redir-static/index.html"), false, "Unconditional getProps redirect must NOT freeze 200 index.html");
+    assert.equal(existsDist2("redir-static/page.rsc"), false, "Unconditional getProps redirect must NOT freeze page.rsc");
+
     // Runtime verification via compiled rsc-engine.mjs:
     // - /std/en/faq serves frozen static HTML across repeated requests
     // - /std/en renders dynamically fresh on every request while reusing static layout
@@ -528,11 +772,14 @@ const platformContext = {
   renderHtmlStream: ssrMod.renderHtml,
 };
 
-const fetchHtml = async (p) => {
-  const res = await rscMod.handleRequest(
-    new Request("http://localhost:3000" + p, { headers: { host: "localhost:3000" } }),
+const fetchRes = async (p, headers = {}) => {
+  return await rscMod.handleRequest(
+    new Request("http://localhost:3000" + p, { headers: { host: "localhost:3000", ...headers } }),
     platformContext
   );
+};
+const fetchHtml = async (p, headers = {}) => {
+  const res = await fetchRes(p, headers);
   assert.equal(res.status, 200, "Expected 200 for " + p + ", got " + res.status);
   return await res.text();
 };
@@ -594,6 +841,112 @@ const unionEsFaq = await fetchHtml("/union/es/faq");
 assert.ok(unionEsFaq.includes("UNION_FAQ:es"), "Expected UNION_FAQ:es in /union/es/faq");
 const grpEsFaq = await fetchHtml("/grp/es/faq");
 assert.ok(grpEsFaq.includes("GRP_FAQ:es"), "Expected GRP_FAQ:es in /grp/es/faq");
+
+// Point 1A: deferred static-bridge passthrough
+const bpSettings = await fetchHtml("/bridge-pass/acme/dashboard/settings");
+assert.ok(bpSettings.includes("BRIDGE_PASS_SETTINGS:acme"));
+
+// Point 1B: deferred static-bridge layout_functions.getStaticPaths + dynamic dashboard index
+const blSet1 = await fetchHtml("/bridge-layout/acme/dashboard/settings");
+const blSet2 = await fetchHtml("/bridge-layout/acme/dashboard/settings");
+const blSetTok1 = blSet1.match(/BRIDGE_DASH_SETTINGS:acme:seq:(\\d+)/)?.[1];
+const blSetTok2 = blSet2.match(/BRIDGE_DASH_SETTINGS:acme:seq:(\\d+)/)?.[1];
+assert.ok(blSetTok1 && blSetTok2 && blSetTok2 === blSetTok1, "Deferred bridge static settings must stay frozen");
+const blIdx1 = await fetchHtml("/bridge-layout/acme/dashboard");
+const blIdx2 = await fetchHtml("/bridge-layout/acme/dashboard");
+const blIdxTok1 = blIdx1.match(/BRIDGE_DASH_IDX:acme:seq:(\\d+)/)?.[1];
+const blIdxTok2 = blIdx2.match(/BRIDGE_DASH_IDX:acme:seq:(\\d+)/)?.[1];
+assert.ok(blIdxTok1 && blIdxTok2 && blIdxTok2 !== blIdxTok1, "Deferred bridge dynamic dashboard index must re-render fresh");
+
+// Point 2: 2x2 matrix for asymmetric revalidate(params) in layout_functions
+// Q1: /asym/en/faq -> frozen layout + frozen faq
+const asymEnFaq1 = await fetchHtml("/asym/en/faq");
+const asymEnFaq2 = await fetchHtml("/asym/en/faq");
+assert.equal(
+  asymEnFaq2.match(/data-asym-layout-seq="(\\d+)"/)?.[1],
+  asymEnFaq1.match(/data-asym-layout-seq="(\\d+)"/)?.[1],
+  "/asym/en/faq layout must stay frozen"
+);
+assert.equal(
+  asymEnFaq2.match(/ASYM_FAQ:en:seq:(\\d+)/)?.[1],
+  asymEnFaq1.match(/ASYM_FAQ:en:seq:(\\d+)/)?.[1],
+  "/asym/en/faq page must stay frozen"
+);
+
+// Q2: /asym/es/faq -> dynamic layout + frozen isolated page.rsc
+const asymEsFaq1 = await fetchHtml("/asym/es/faq");
+const asymEsFaq2 = await fetchHtml("/asym/es/faq");
+const asymEsL1 = asymEsFaq1.match(/data-asym-layout-seq="(\\d+)"/)?.[1];
+const asymEsL2 = asymEsFaq2.match(/data-asym-layout-seq="(\\d+)"/)?.[1];
+const asymEsP1 = asymEsFaq1.match(/ASYM_FAQ:es:seq:(\\d+)/)?.[1];
+const asymEsP2 = asymEsFaq2.match(/ASYM_FAQ:es:seq:(\\d+)/)?.[1];
+assert.ok(asymEsL1 && asymEsL2 && asymEsL2 !== asymEsL1, "/asym/es/faq dynamic layout must re-render fresh");
+assert.ok(asymEsP1 && asymEsP2 && asymEsP2 === asymEsP1, "/asym/es/faq isolated static page must stay frozen");
+
+// Q3: /asym/en -> frozen layout + dynamic index
+const asymEnIdx1 = await fetchHtml("/asym/en");
+const asymEnIdx2 = await fetchHtml("/asym/en");
+assert.equal(
+  asymEnIdx2.match(/data-asym-layout-seq="(\\d+)"/)?.[1],
+  asymEnIdx1.match(/data-asym-layout-seq="(\\d+)"/)?.[1],
+  "/asym/en static layout must stay frozen"
+);
+assert.notEqual(
+  asymEnIdx2.match(/ASYM_IDX:en:seq:(\\d+)/)?.[1],
+  asymEnIdx1.match(/ASYM_IDX:en:seq:(\\d+)/)?.[1],
+  "/asym/en dynamic index must re-render fresh"
+);
+
+// Q4: /asym/es -> dynamic layout + dynamic index
+const asymEsIdx1 = await fetchHtml("/asym/es");
+const asymEsIdx2 = await fetchHtml("/asym/es");
+assert.notEqual(
+  asymEsIdx2.match(/data-asym-layout-seq="(\\d+)"/)?.[1],
+  asymEsIdx1.match(/data-asym-layout-seq="(\\d+)"/)?.[1],
+  "/asym/es dynamic layout must re-render fresh"
+);
+assert.notEqual(
+  asymEsIdx2.match(/ASYM_IDX:es:seq:(\\d+)/)?.[1],
+  asymEsIdx1.match(/ASYM_IDX:es:seq:(\\d+)/)?.[1],
+  "/asym/es dynamic index must re-render fresh"
+);
+
+// Point 3A: cookie-gated redirect in getLayoutProps over static page
+const rlUnauth = await fetchRes("/redir-layout");
+assert.equal(rlUnauth.status, 302, "Unauthenticated /redir-layout must redirect 302");
+assert.equal(rlUnauth.headers.get("location"), "/redir-target");
+const rlRscUnauth = await fetchRes("/____rsc_layout____/redir-layout");
+assert.equal(rlRscUnauth.status, 200);
+assert.equal(rlRscUnauth.headers.get("x-rsc-redirect"), "/redir-target");
+const rlAuth1 = await fetchHtml("/redir-layout", { cookie: "rl_auth=ok" });
+const rlAuth2 = await fetchHtml("/redir-layout", { cookie: "rl_auth=ok" });
+assert.ok(rlAuth1.includes('data-rl-user="authed-layout-user"'));
+assert.equal(
+  rlAuth2.match(/REDIR_LAYOUT_PAGE:seq:(\\d+)/)?.[1],
+  rlAuth1.match(/REDIR_LAYOUT_PAGE:seq:(\\d+)/)?.[1],
+  "Authenticated /redir-layout must reuse frozen isolated page.rsc"
+);
+
+// Point 3B: cookie-gated redirect in @guard slot over static page
+const rsUnauth = await fetchRes("/redir-slot");
+assert.equal(rsUnauth.status, 302, "Unauthenticated /redir-slot must redirect 302");
+assert.equal(rsUnauth.headers.get("location"), "/redir-target");
+const rsAuth1 = await fetchHtml("/redir-slot", { cookie: "rs_auth=ok" });
+const rsAuth2 = await fetchHtml("/redir-slot", { cookie: "rs_auth=ok" });
+assert.ok(rsAuth1.includes("GUARD_SLOT_OK"));
+assert.equal(
+  rsAuth2.match(/REDIR_SLOT_PAGE:seq:(\\d+)/)?.[1],
+  rsAuth1.match(/REDIR_SLOT_PAGE:seq:(\\d+)/)?.[1],
+  "Authenticated /redir-slot must reuse frozen isolated page.rsc"
+);
+
+// Point 3C: unconditional getProps redirect
+const rStaticSsr = await fetchRes("/redir-static");
+assert.equal(rStaticSsr.status, 302);
+assert.equal(rStaticSsr.headers.get("location"), "/redir-target");
+const rStaticRsc = await fetchRes("/____rsc_page____/redir-static");
+assert.equal(rStaticRsc.status, 200);
+assert.equal(rStaticRsc.headers.get("x-rsc-redirect"), "/redir-target");
 
 console.log("LAYOUT_GSP_RUNTIME_OK");
 `,
