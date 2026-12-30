@@ -355,5 +355,37 @@ export default defineConfig({
         }
       },
     },
+    {
+      name: "e2e-unload-guard-routes",
+      onRequest(request, context) {
+        const reqUrl = new URL(request.url);
+        const p = context?.req?.path || reqUrl.pathname;
+        if (p === "/api/unload-guard/download") {
+          return new Response("hello", {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Content-Disposition": 'attachment; filename="test.txt"',
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+        const isDev =
+          Boolean(globalThis.__DINOU_DEV__) ||
+          (typeof process !== "undefined" &&
+            (process.env?.DINOU_DEV === "true" ||
+              process.env?.NODE_ENV === "development"));
+        if (
+          !isDev &&
+          !context?.req?.isRscRequest &&
+          (p === "/unload-guard/other" ||
+            p === "/unload-guard/other/" ||
+            ((p === "/unload-guard/editor" || p === "/unload-guard/editor/") &&
+              reqUrl.searchParams.get("bfcache") === "1"))
+        ) {
+          context?.res?.setHeader?.("Cache-Control", "public, max-age=60");
+        }
+      },
+    },
   ],
 });
