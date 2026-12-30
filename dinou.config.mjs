@@ -364,7 +364,9 @@ export default defineConfig({
           return new Response("hello", {
             status: 200,
             headers: {
-              "Content-Type": "text/plain; charset=utf-8",
+              // Use application/octet-stream (not text/plain) to avoid Linux WebKit bug
+              // microsoft/playwright#43763 where text/plain ignores Content-Disposition: attachment.
+              "Content-Type": "application/octet-stream",
               "Content-Disposition": 'attachment; filename="test.txt"',
               "Cache-Control": "no-store",
             },
