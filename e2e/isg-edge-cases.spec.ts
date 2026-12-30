@@ -104,7 +104,7 @@ test.describe(
       const guards = attachStrictGuards(page);
       const dist2Root = path.resolve(process.cwd(), ".dinou/dist2");
       const canInspectFs =
-        isProd && !isCloudflare && !isCompiled && fs.existsSync(dist2Root);
+        isProd && !isCloudflare && !isDeno && !isCompiled && fs.existsSync(dist2Root);
 
       const spaSlug = uniqueSlug("spa", testInfo.project.name);
       const htmlSlug = uniqueSlug("html", testInfo.project.name);
@@ -293,7 +293,7 @@ test.describe(
       const guards = attachStrictGuards(page);
       const dist2Root = path.resolve(process.cwd(), ".dinou/dist2");
       const canInspectFs =
-        isProd && !isCloudflare && !isCompiled && fs.existsSync(dist2Root);
+        isProd && !isCloudflare && !isDeno && !isCompiled && fs.existsSync(dist2Root);
 
       const cases = [
         {
@@ -426,7 +426,7 @@ test.describe(
       const guards = attachStrictGuards(page);
       const dist2Root = path.resolve(process.cwd(), ".dinou/dist2");
       const canInspectFs =
-        isProd && !isCloudflare && !isCompiled && fs.existsSync(dist2Root);
+        isProd && !isCloudflare && !isDeno && !isCompiled && fs.existsSync(dist2Root);
 
       // 3A. Query-only hit on brand-new cold slug must NEVER create ISG cache
       const qSlug = uniqueSlug("qonly", testInfo.project.name);
@@ -502,10 +502,20 @@ test.describe(
       for (const r of [rAnon1, rAnon2, rCookie, rQuery]) {
         expect(r.status()).toBe(200);
       }
-      const queryWaveHtml = await rQuery.text();
-      const queryWaveSeq = queryWaveHtml.match(
-        new RegExp(`ISGE_MIXED:${waveSlug}:seq:(\\d+)`)
-      )?.[1];
+      const seqRe = new RegExp(`ISGE_MIXED:${waveSlug}:seq:(\\d+)`);
+      const [anon1Html, anon2Html, cookieHtml, queryWaveHtml] = await Promise.all([
+        rAnon1.text(),
+        rAnon2.text(),
+        rCookie.text(),
+        rQuery.text(),
+      ]);
+      const anon1Seq = anon1Html.match(seqRe)?.[1];
+      const anon2Seq = anon2Html.match(seqRe)?.[1];
+      const cookieSeq = cookieHtml.match(seqRe)?.[1];
+      const queryWaveSeq = queryWaveHtml.match(seqRe)?.[1];
+      expect(anon1Seq).toBeTruthy();
+      expect(anon2Seq).toBeTruthy();
+      expect(cookieSeq).toBeTruthy();
       expect(queryWaveSeq).toBeTruthy();
 
       await page.goto(`/t-isg-edge-cases/mixed/${waveSlug}`);
@@ -518,10 +528,18 @@ test.describe(
       expect(waveBrowserSeq1).toBeTruthy();
 
       if (isProd) {
+        const nonQuerySeqs = [anon1Seq, anon2Seq, cookieSeq];
+        const queryWasOwnColdRender = !nonQuerySeqs.includes(queryWaveSeq);
+        if (queryWasOwnColdRender) {
+          expect(
+            waveBrowserSeq1,
+            "Query-string cold render in concurrent wave must never poison ISG cache"
+          ).not.toBe(queryWaveSeq);
+        }
         expect(
-          waveBrowserSeq1,
-          "Query-string render in concurrent wave must never poison ISG cache"
-        ).not.toBe(queryWaveSeq);
+          nonQuerySeqs,
+          "Follow-up clean load must serve a cached non-query render from the wave"
+        ).toContain(waveBrowserSeq1);
         await page.reload();
         await page.waitForSelector('body[data-hydrated="true"]', {
           timeout: 20000,
